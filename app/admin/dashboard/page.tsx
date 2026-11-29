@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { LogOut, LayoutDashboard, FileText, RefreshCw, Radio, Menu, X, Zap, ChevronLeft, ChevronRight, ShieldAlert, Shuffle, Cpu, Monitor } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
@@ -84,6 +85,12 @@ function NeutralCard({ current }: { current: number }) {
          (current < 1.5) ? "Moderate imbalance detected" :
          "Significant imbalance — check distribution"}
       </div>
+      <Link
+        href="/admin/phase-swappers"
+        className="mt-3 text-center text-[11px] font-bold text-primary hover:text-primary/80 transition-colors"
+      >
+        Open Load Balancing Advisor →
+      </Link>
     </div>
   );
 }
@@ -600,7 +607,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
@@ -614,7 +621,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
@@ -628,7 +635,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
@@ -642,7 +649,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis domain={[49, 51]} stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
@@ -656,7 +663,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis domain={[0.5, 1]} stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
@@ -670,7 +677,7 @@ export default function AdminDashboard() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                           <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
                           <YAxis stroke="#64748b" tickLine={false} axisLine={false} />
-                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(l)} />
+                          <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 0, fontSize: 12 }} labelFormatter={(l) => formatChartTime(String(l))} />
                           <Area type="monotone" dataKey="R-Phase" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="Y-Phase" stroke="#d97706" fill="#d97706" fillOpacity={0.06} strokeWidth={1.5} dot={false} />
                           <Area type="monotone" dataKey="B-Phase" stroke="#2563eb" fill="#2563eb" fillOpacity={0.06} strokeWidth={1.5} dot={false} />

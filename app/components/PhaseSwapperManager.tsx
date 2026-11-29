@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt } from "lucide-react";
+import LoadBalanceAdvisor from "./LoadBalanceAdvisor";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -310,8 +311,8 @@ export default function PhaseSwapperManager() {
     return () => clearInterval(interval);
   }, [swappers, fetchLiveData]);
 
-  const handleSwap = async (id: string, phase: "R" | "Y" | "B" | "NONE") => {
-    if (!token) return;
+  const handleSwap = async (id: string, phase: "R" | "Y" | "B" | "NONE"): Promise<boolean> => {
+    if (!token) return false;
     setError("");
     setSwapMsg("");
     try {
@@ -325,12 +326,15 @@ export default function PhaseSwapperManager() {
         setSwapMsg(d.message || "Phase swapped");
         fetchSwappers();
         setTimeout(() => setSwapMsg(""), 4000);
+        return true;
       } else {
         const d = await res.json();
         setError(d.error || "Swap failed");
+        return false;
       }
     } catch {
       setError("Network error during swap");
+      return false;
     }
   };
 
@@ -440,6 +444,12 @@ export default function PhaseSwapperManager() {
 
   return (
     <div className="space-y-6">
+      <LoadBalanceAdvisor
+        swappers={swappers}
+        liveData={liveData}
+        onExecute={(recommendation) => handleSwap(recommendation.swapperId, recommendation.to)}
+      />
+
       {swappers.map(s => (
         <SwapperCard
           key={s._id}
