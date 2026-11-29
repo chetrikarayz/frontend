@@ -1,7 +1,7 @@
 # Chetrika Rayz — Frontend
 
 The web frontend for **Chetrika Rayz**, an engineering firm building intelligent, indigenous
-hardware and software for the power and utility sector.
+hardware and software for the power and utility sector. 
 
 This app serves two purposes:
 
