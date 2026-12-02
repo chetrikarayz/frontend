@@ -189,11 +189,14 @@ The main dashboard is implemented in [website/frontend/app/admin/dashboard/page.
 ### Responsibilities
 
 - loads the current admin role
-- fetches active device list
-- lets the operator pick a device
-- queries latest telemetry from the backend
-- queries history for a time range window
-- renders live three-phase power cards
+- fetches the active device list and merges it with the full `/api/iot/devices` list
+- lets the operator pick a device, with a DTMS/DPS/unknown type badge
+- queries latest telemetry from the backend and normalises both nested `phases` and flat DTMS
+  telemetry-log rows (`v1(V)`, `i1(A)`, …, `i_n(A)`)
+- falls back to the newest `/api/iot/logs` row when `/api/iot/latest` has no usable phases
+- queries history for a time range window, normalising history entries and falling back to
+  `/api/iot/logs` when needed
+- renders live three-phase power cards, marking phases a DPS does not report
 - displays neutral current card
 - shows an interval-based chart of historical values
 - supports live, forward, backward, and reset time-window navigation
@@ -235,7 +238,10 @@ The device management experience is implemented in [website/frontend/app/compone
 This component is responsible for:
 
 - listing all devices from `/api/iot/devices`
-- showing online/offline/fault counts
+- showing total, DTMS, DPS, online, and offline counts
+- showing hardware type and DPS→DTMS mapping per device (cross-referenced with the phase-swapper list)
+- filtering the fleet by All / DTMS / DPS
+- optionally pre-registering a DTMS with `POST /api/iot/devices` (normal units still auto-register on first heartbeat)
 - issuing remote commands to devices
 - expanding a selected device card for details
 - summarizing signal quality and uptime
@@ -245,6 +251,7 @@ This component is responsible for:
 Key API calls:
 
 - `GET /api/iot/devices`
+- `POST /api/iot/devices` (optional DTMS pre-registration)
 - `POST /api/iot/devices/:deviceId/command`
 
 The command panel accepts a device ID and command type, then submits JSON params to the backend for remote action.
@@ -268,21 +275,27 @@ The firmware management screen is implemented in [website/frontend/app/component
 ### Responsibilities
 
 - list all uploaded firmware versions
-- show status, channel, size, and hash metadata
-- upload a firmware binary to the backend
-- delete a release
-- show OTA event history
+- show hardware type (DTMS / DPS / Unspecified), status, channel, size, and hash metadata
+- filter versions by hardware type
+- compute the highest version per hardware type and label it the **Auto-OTA target**
+- show the current DTMS and DPS auto-OTA targets
+- upload a hardware-typed firmware binary to the backend
+- delete a release with its hardware type in the query string
+- show OTA event history, including hardware type when returned by the backend
 
 ### Integrations
 
 This component uses the firmware endpoints from the backend:
 
 - `GET /api/iot/firmware/versions`
-- `POST /api/iot/firmware/upload`
-- `DELETE /api/iot/firmware/:version`
+- `POST /api/iot/firmware/upload` — includes `deviceType: "DTMS" | "DPS"`
+- `DELETE /api/iot/firmware/:version?deviceType=DTMS|DPS`
 - `GET /api/iot/firmware/ota-events`
 
 It uses Base64 conversion to send a binary file payload to the server as part of the upload form.
+
+Auto-OTA is handled by the backend/firmware, not by the browser. The UI's role is to publish typed
+releases and show which version is the current auto-OTA target for each hardware type.
 
 ---
 
@@ -292,7 +305,8 @@ The phase swapper experience is implemented in [website/frontend/app/components/
 
 ### Responsibilities
 
-- register new phase swappers
+- register new phase swappers (DPS) with a mapped DTMS dropdown
+- show the mapped DTMS, or an amber **Not mapped** warning
 - show live state and active phase
 - display load readings for the selected operating phase
 - swap device phase
@@ -305,7 +319,7 @@ The phase swapper experience is implemented in [website/frontend/app/components/
 This component calls the phase swapper routes:
 
 - `GET /api/iot/phase-swappers`
-- `POST /api/iot/phase-swappers`
+- `POST /api/iot/phase-swappers` — accepts `dtmsId` to map the DPS to its grid monitor
 - `PUT /api/iot/phase-swappers/:id/swap`
 - `PUT /api/iot/phase-swappers/:id/switch-delay`
 - `POST /api/iot/phase-swappers/:id/clear-fault`

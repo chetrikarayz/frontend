@@ -1,7 +1,19 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Upload, Package, History, RefreshCw, CheckCircle, XCircle, AlertTriangle, Cpu } from "lucide-react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import {
+  Upload,
+  Package,
+  History,
+  RefreshCw,
+  CheckCircle,
+  XCircle,
+  AlertTriangle,
+  Radio,
+  Zap,
+  Download,
+} from "lucide-react";
+import { normalizeHardwareType, type HardwareType } from "../lib/device-types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -16,6 +28,9 @@ interface FirmwareEntry {
   minDeviceVersion: string;
   createdAt: string;
   createdBy: string;
+  deviceType?: HardwareType | string | null;
+  hardwareType?: HardwareType | string | null;
+  type?: HardwareType | string | null;
 }
 
 interface OTAEvent {
@@ -25,6 +40,74 @@ interface OTAEvent {
   status: "success" | "failed" | "in_progress";
   detail: string;
   timestamp: string;
+  deviceType?: HardwareType | string | null;
+  hardwareType?: HardwareType | string | null;
+}
+
+type TypeFilter = "ALL" | HardwareType | "UNSPECIFIED";
+
+function firmwareHardwareType(fw: FirmwareEntry): HardwareType | null {
+  const explicit =
+    normalizeHardwareType(fw.deviceType) ??
+    normalizeHardwareType(fw.hardwareType) ??
+    normalizeHardwareType(fw.type);
+  if (explicit) return explicit;
+
+  // Older records predate the deviceType field. Use obvious filename/version
+  // markers when present rather than silently labelling them as the wrong type.
+  const haystack = `${fw.version} ${fw.filename} ${fw.changelog}`.toLowerCase();
+  if (haystack.includes("dtms")) return "DTMS";
+  if (haystack.includes("dps") || haystack.includes("phase-swapper") || haystack.includes("swapper")) {
+    return "DPS";
+  }
+  return null;
+}
+
+function compareVersions(a: string, b: string): number {
+  const parse = (value: string) =>
+    value
+      .replace(/^v/i, "")
+      .split(/[.+-]/)
+      .map((part) => Number.parseInt(part, 10));
+  const left = parse(a);
+  const right = parse(b);
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i += 1) {
+    const l = Number.isFinite(left[i]) ? left[i] : 0;
+    const r = Number.isFinite(right[i]) ? right[i] : 0;
+    if (l !== r) return l - r;
+  }
+  return 0;
+}
+
+function HardwareBadge({ type }: { type: HardwareType | null }) {
+  if (type === "DTMS") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+        <Radio size={10} /> DTMS
+      </span>
+    );
+  }
+  if (type === "DPS") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
+        <Zap size={10} /> DPS
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+      Unspecified
+    </span>
+  );
+}
+
+function filterButtonClass(active: boolean) {
+  return `text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+    active
+      ? "bg-primary text-white border-primary"
+      : "bg-white text-slate-500 border-border hover:bg-slate-50"
+  }`;
 }
 
 export default function FirmwareManager() {
@@ -35,8 +118,10 @@ export default function FirmwareManager() {
   const [error, setError] = useState("");
   const [showUpload, setShowUpload] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("ALL");
 
   // Upload form
+  const [fwDeviceType, setFwDeviceType] = useState<HardwareType>("DTMS");
   const [fwVersion, setFwVersion] = useState("");
   const [fwChannel, setFwChannel] = useState("stable");
   const [fwChangelog, setFwChangelog] = useState("");
@@ -82,6 +167,41 @@ export default function FirmwareManager() {
     fetchOTAEvents();
   }, [fetchFirmwares, fetchOTAEvents]);
 
+  const latestByType = useMemo(() => {
+    const latest: Partial<Record<HardwareType, FirmwareEntry>> = {};
+    for (const fw of firmwares) {
+      const type = firmwareHardwareType(fw);
+      if (!type) continue;
+      const current = latest[type];
+      if (!current || compareVersions(fw.version, current.version) > 0) {
+        latest[type] = fw;
+      }
+    }
+    return latest;
+  }, [firmwares]);
+
+  const counts = useMemo(() => {
+    let dtms = 0;
+    let dps = 0;
+    let unspecified = 0;
+    for (const fw of firmwares) {
+      const type = firmwareHardwareType(fw);
+      if (type === "DTMS") dtms += 1;
+      else if (type === "DPS") dps += 1;
+      else unspecified += 1;
+    }
+    return { dtms, dps, unspecified };
+  }, [firmwares]);
+
+  const visibleFirmwares = useMemo(() => {
+    return firmwares.filter((fw) => {
+      if (typeFilter === "ALL") return true;
+      const type = firmwareHardwareType(fw);
+      if (typeFilter === "UNSPECIFIED") return type === null;
+      return type === typeFilter;
+    });
+  }, [firmwares, typeFilter]);
+
   const handleUpload = async () => {
     if (!token || !fwFile || !fwVersion.trim()) return;
     setUploading(true);
@@ -96,6 +216,7 @@ export default function FirmwareManager() {
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({
             version: fwVersion.trim(),
+            deviceType: fwDeviceType,
             channel: fwChannel,
             binary_base64: base64,
             changelog: fwChangelog.trim(),
@@ -104,6 +225,7 @@ export default function FirmwareManager() {
         });
         if (res.ok) {
           setShowUpload(false);
+          setFwDeviceType("DTMS");
           setFwVersion("");
           setFwChannel("stable");
           setFwChangelog("");
@@ -123,10 +245,12 @@ export default function FirmwareManager() {
     }
   };
 
-  const handleDelete = async (version: string) => {
-    if (!token || !confirm(`Delete firmware v${version}?`)) return;
+  const handleDelete = async (fw: FirmwareEntry) => {
+    const type = firmwareHardwareType(fw);
+    if (!token || !confirm(`Delete ${type ?? "unspecified"} firmware v${fw.version}?`)) return;
     try {
-      const res = await fetch(`${API_URL}/api/iot/firmware/${version}`, {
+      const query = type ? `?deviceType=${type}` : "";
+      const res = await fetch(`${API_URL}/api/iot/firmware/${encodeURIComponent(fw.version)}${query}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -151,8 +275,68 @@ export default function FirmwareManager() {
     }
   };
 
+  const eventType = (event: OTAEvent): HardwareType | null => {
+    const explicit = normalizeHardwareType(event.deviceType) ?? normalizeHardwareType(event.hardwareType);
+    if (explicit) return explicit;
+    const matchingTypes = new Set(
+      firmwares
+        .filter((fw) => fw.version === event.toVersion)
+        .map(firmwareHardwareType)
+        .filter((type): type is HardwareType => type !== null)
+    );
+    // If the same version exists for both hardware types, do not guess.
+    return matchingTypes.size === 1 ? Array.from(matchingTypes)[0] : null;
+  };
+
   return (
     <div className="space-y-6">
+      {/* Auto-OTA scope */}
+      <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
+        <Download size={18} className="text-blue-600 mt-0.5 shrink-0" />
+        <div>
+          <p className="text-sm font-bold text-blue-900">Automatic OTA, scoped by hardware type</p>
+          <p className="text-xs text-blue-700/80 mt-0.5">
+            DTMS and DPS devices check for updates independently. Publishing a higher version for a hardware
+            type makes it that type&apos;s auto-OTA target. Devices on an older version install it automatically;
+            no manual OTA push is required.
+          </p>
+        </div>
+      </div>
+
+      {/* Per-type auto-OTA targets */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
+            <Radio size={14} className="text-blue-500" /> DTMS auto-OTA target
+          </div>
+          {latestByType.DTMS ? (
+            <div className="flex items-center gap-2">
+              <p className="text-2xl font-bold text-slate-900 font-mono">v{latestByType.DTMS.version}</p>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-green-700 bg-green-50 border border-green-200 px-2 py-0.5 rounded-full">
+                {latestByType.DTMS.channel}
+              </span>
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-slate-400">No DTMS firmware yet</p>
+          )}
+        </div>
+        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
+            <Zap size={14} className="text-purple-500" /> DPS auto-OTA target
+          </div>
+          {latestByType.DPS ? (
+            <div className="flex items-center gap-2">
+              <p className="text-2xl font-bold text-slate-900 font-mono">v{latestByType.DPS.version}</p>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-green-700 bg-green-50 border border-green-200 px-2 py-0.5 rounded-full">
+                {latestByType.DPS.channel}
+              </span>
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-slate-400">No DPS firmware yet</p>
+          )}
+        </div>
+      </div>
+
       {/* Firmware Versions */}
       <div className="bg-white border border-border rounded-xl shadow-sm">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
@@ -169,13 +353,50 @@ export default function FirmwareManager() {
           </button>
         </div>
 
+        <div className="flex items-center gap-2 px-5 py-2.5 border-b border-border bg-slate-50/60 flex-wrap">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Hardware</span>
+          {(["ALL", "DTMS", "DPS", "UNSPECIFIED"] as const).map((filter) => (
+            <button
+              key={filter}
+              onClick={() => setTypeFilter(filter)}
+              className={filterButtonClass(typeFilter === filter)}
+            >
+              {filter === "ALL" ? "All" : filter === "UNSPECIFIED" ? "Unspecified" : filter}
+              <span className="ml-1 opacity-70">
+                {filter === "ALL"
+                  ? firmwares.length
+                  : filter === "DTMS"
+                    ? counts.dtms
+                    : filter === "DPS"
+                      ? counts.dps
+                      : counts.unspecified}
+              </span>
+            </button>
+          ))}
+          <span className="ml-auto text-[10px] text-slate-400 hidden sm:inline">
+            Latest version per type = auto-OTA target
+          </span>
+        </div>
+
         {error && (
           <div className="mx-5 mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600">{error}</div>
         )}
 
         {showUpload && (
           <div className="mx-5 my-3 p-4 bg-slate-50 border border-border rounded-lg space-y-3">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">Hardware Type</label>
+                <select
+                  value={fwDeviceType}
+                  onChange={e => setFwDeviceType(e.target.value as HardwareType)}
+                  className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 font-bold"
+                >
+                  <option value="DTMS">DTMS — 3-phase monitor</option>
+                  <option value="DPS">DPS — phase swapper</option>
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">Auto-OTA is scoped to this type</p>
+              </div>
               <div>
                 <label className="text-xs font-medium text-slate-600 block mb-1">Version (semver)</label>
                 <input
@@ -238,7 +459,7 @@ export default function FirmwareManager() {
                 disabled={uploading || !fwVersion.trim() || !fwFile}
                 className="flex items-center gap-1.5 text-xs font-bold bg-primary text-white px-3 py-1.5 rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer"
               >
-                {uploading ? <><RefreshCw size={14} className="animate-spin" /> Uploading...</> : <><Upload size={14} /> Upload</>}
+                {uploading ? <><RefreshCw size={14} className="animate-spin" /> Uploading...</> : <><Upload size={14} /> Upload {fwDeviceType}</>}
               </button>
             </div>
           </div>
@@ -247,13 +468,19 @@ export default function FirmwareManager() {
         {loading ? (
           <div className="p-8 text-center text-xs text-slate-400">Loading firmware versions...</div>
         ) : firmwares.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400">No firmware versions uploaded. Click "Upload New" to add one.</div>
+          <div className="p-8 text-center text-xs text-slate-400">No firmware versions uploaded. Click &quot;Upload New&quot; to add one.</div>
+        ) : visibleFirmwares.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">
+            No {typeFilter === "UNSPECIFIED" ? "unspecified" : typeFilter} firmware versions. Upload one with the
+            matching hardware type, or use the All filter.
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider">
                   <th className="text-left px-5 py-3">Version</th>
+                  <th className="text-left px-4 py-3">Hardware</th>
                   <th className="text-left px-4 py-3">Channel</th>
                   <th className="text-left px-4 py-3">Size</th>
                   <th className="text-left px-4 py-3">SHA256</th>
@@ -264,42 +491,49 @@ export default function FirmwareManager() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {firmwares.map(fw => (
-                  <tr key={fw.version} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-3 font-bold text-slate-900 font-mono">v{fw.version}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
-                        fw.channel === "stable" ? "bg-green-50 text-green-700" :
-                        fw.channel === "beta" ? "bg-amber-50 text-amber-700" :
-                        "bg-blue-50 text-blue-700"
-                      }`}>
-                        {fw.channel}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 font-mono">{formatBytes(fw.size)}</td>
-                    <td className="px-4 py-3 text-slate-400 font-mono text-[10px] max-w-[120px] truncate" title={fw.sha256}>{fw.sha256.substring(0, 16)}...</td>
-                    <td className="px-4 py-3">
-                      {fw.isLatest ? (
-                        <span className="inline-flex items-center gap-1 text-green-600 font-bold">
-                          <CheckCircle size={12} /> Latest
+                {visibleFirmwares.map((fw, index) => {
+                  const type = firmwareHardwareType(fw);
+                  const isLatestForType = type
+                    ? latestByType[type]?.version === fw.version
+                    : fw.isLatest;
+                  return (
+                    <tr key={`${fw.version}-${type ?? "unspecified"}-${index}`} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-5 py-3 font-bold text-slate-900 font-mono">v{fw.version}</td>
+                      <td className="px-4 py-3"><HardwareBadge type={type} /></td>
+                      <td className="px-4 py-3">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+                          fw.channel === "stable" ? "bg-green-50 text-green-700" :
+                          fw.channel === "beta" ? "bg-amber-50 text-amber-700" :
+                          "bg-blue-50 text-blue-700"
+                        }`}>
+                          {fw.channel}
                         </span>
-                      ) : (
-                        <span className="text-slate-400">Archived</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-500 max-w-[180px] truncate">{fw.changelog || "—"}</td>
-                    <td className="px-4 py-3 text-slate-500">{new Date(fw.createdAt).toLocaleDateString()}</td>
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        onClick={() => handleDelete(fw.version)}
-                        className="text-red-400 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer"
-                        title="Delete"
-                      >
-                        <XCircle size={12} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 font-mono">{formatBytes(fw.size)}</td>
+                      <td className="px-4 py-3 text-slate-400 font-mono text-[10px] max-w-[120px] truncate" title={fw.sha256}>{(fw.sha256 || "").substring(0, 16)}...</td>
+                      <td className="px-4 py-3">
+                        {isLatestForType ? (
+                          <span className="inline-flex items-center gap-1 text-green-600 font-bold">
+                            <CheckCircle size={12} /> Auto-OTA target
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Archived</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 max-w-[180px] truncate">{fw.changelog || "—"}</td>
+                      <td className="px-4 py-3 text-slate-500">{new Date(fw.createdAt).toLocaleDateString()}</td>
+                      <td className="px-5 py-3 text-right">
+                        <button
+                          onClick={() => handleDelete(fw)}
+                          className="text-red-400 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer"
+                          title={`Delete ${type ?? "unspecified"} v${fw.version}`}
+                        >
+                          <XCircle size={12} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -327,6 +561,7 @@ export default function FirmwareManager() {
               <thead>
                 <tr className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider">
                   <th className="text-left px-5 py-3">Device ID</th>
+                  <th className="text-left px-4 py-3">Hardware</th>
                   <th className="text-left px-4 py-3">From</th>
                   <th className="text-left px-4 py-3">To</th>
                   <th className="text-left px-4 py-3">Status</th>
@@ -337,7 +572,8 @@ export default function FirmwareManager() {
               <tbody className="divide-y divide-border">
                 {otaEvents.map((ev, i) => (
                   <tr key={i} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-3 font-mono text-slate-900 font-medium">{ev.deviceId.substring(0, 12)}</td>
+                    <td className="px-5 py-3 font-mono text-slate-900 font-medium">{(ev.deviceId || "").substring(0, 12)}</td>
+                    <td className="px-4 py-3"><HardwareBadge type={eventType(ev)} /></td>
                     <td className="px-4 py-3 font-mono text-slate-600">v{ev.fromVersion}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{ev.toVersion ? `v${ev.toVersion}` : "—"}</td>
                     <td className="px-4 py-3">

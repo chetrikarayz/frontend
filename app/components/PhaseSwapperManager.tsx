@@ -1,8 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt } from "lucide-react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
+import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt, Link2 } from "lucide-react";
 import LoadBalanceAdvisor from "./LoadBalanceAdvisor";
+import { normalizeLatestPayload } from "../lib/telemetry";
+import { getDeviceHardwareType, hardwareIdFromSwapperName } from "../lib/device-types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -14,6 +17,17 @@ interface PhaseSwapper {
   status: "active" | "inactive" | "fault";
   lastSwappedAt: string | null;
   switchDelay?: number;
+  /** DTMS grid monitor this DPS belongs to. */
+  dtmsId?: string | null;
+  dtms_id?: string | null;
+}
+
+interface DeviceRecord {
+  deviceId: string;
+  name?: string;
+  deviceType?: string | null;
+  hardwareType?: string | null;
+  type?: string | null;
 }
 
 interface PhaseData {
@@ -48,6 +62,7 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
   const activePhase = live?.current_phase ?? swapper.currentPhase;
   const isOnline = !!live && (Date.now() - new Date(live.timestamp).getTime() < 60000);
   const phaseData = live?.phases?.[activePhase];
+  const mappedDtms = swapper.dtmsId ?? swapper.dtms_id ?? null;
 
   return (
     <div className="bg-white border border-border rounded-xl shadow-sm overflow-hidden">
@@ -168,6 +183,21 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
           </div>
         </div>
 
+        {/* DTMS mapping */}
+        <div className="flex items-center gap-2 mb-4 text-[11px]">
+          <Link2 size={12} className="text-slate-400" />
+          <span className="text-slate-500 font-medium">Mapped DTMS:</span>
+          {mappedDtms ? (
+            <span className="font-mono font-bold text-slate-700 bg-slate-100 border border-border px-2 py-0.5 rounded-md">
+              {mappedDtms}
+            </span>
+          ) : (
+            <span className="font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+              Not mapped
+            </span>
+          )}
+        </div>
+
         {/* Live Data — single PZEM readout */}
         <div className="bg-slate-50 rounded-xl p-4">
           <div className="flex items-center gap-2 mb-3">
@@ -260,6 +290,8 @@ export default function PhaseSwapperManager() {
   const [newName, setNewName] = useState("");
   const [newPhase, setNewPhase] = useState<"R" | "Y" | "B" | "NONE">("R");
   const [newLoadType, setNewLoadType] = useState("");
+  const [newDtmsId, setNewDtmsId] = useState("");
+  const [devices, setDevices] = useState<DeviceRecord[]>([]);
   const [registering, setRegistering] = useState(false);
 
   const token = typeof window !== "undefined" ? localStorage.getItem("adminToken") : null;
@@ -281,6 +313,34 @@ export default function PhaseSwapperManager() {
     }
   }, [token]);
 
+  const fetchDevices = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/api/iot/devices`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setDevices(d.devices || []);
+      }
+    } catch {}
+  }, [token]);
+
+  const dtmsCandidates = useMemo(() => {
+    const registeredDps = new Set(swappers.map((swapper) => hardwareIdFromSwapperName(swapper.name)));
+    const newHardwareId = newName.trim() ? hardwareIdFromSwapperName(newName.trim()) : "";
+    return devices.filter((device) => {
+      if (!device.deviceId) return false;
+      if (device.deviceId === newHardwareId) return false;
+      const type = getDeviceHardwareType(device as unknown as Record<string, unknown>);
+      if (type === "DPS") return false;
+      if (type === "DTMS") return true;
+      // Older records have no type field. Anything that is not already a
+      // registered DPS is offered as a possible DTMS.
+      return !registeredDps.has(device.deviceId);
+    });
+  }, [devices, swappers, newName]);
+
   const fetchLiveData = useCallback(async (swapperName: string) => {
     if (!token) return;
     const hwId = swapperName.startsWith("SW") ? swapperName.slice(2) : swapperName;
@@ -290,8 +350,22 @@ export default function PhaseSwapperManager() {
       });
       if (res.ok) {
         const d = await res.json();
-        if (d && d.phases) {
-          setLiveData(prev => ({ ...prev, [swapperName]: d }));
+        if (!d) return;
+        const normalized = normalizeLatestPayload(d);
+        if (normalized) {
+          setLiveData(prev => ({
+            ...prev,
+            [swapperName]: {
+              timestamp: normalized.timestamp,
+              device_id: hwId,
+              phases: normalized.phases,
+              neutralCurrent: normalized.neutralCurrent,
+              current_phase:
+                d.current_phase ??
+                d.currentPhase ??
+                (normalized.reportedPhases.length === 1 ? normalized.reportedPhases[0] : undefined),
+            },
+          }));
         }
       }
     } catch {}
@@ -299,9 +373,14 @@ export default function PhaseSwapperManager() {
 
   useEffect(() => {
     fetchSwappers();
-    const interval = setInterval(() => { fetchSwappers(); }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchSwappers]);
+    fetchDevices();
+    const swapperInterval = setInterval(() => { fetchSwappers(); }, 5000);
+    const deviceInterval = setInterval(() => { fetchDevices(); }, 15000);
+    return () => {
+      clearInterval(swapperInterval);
+      clearInterval(deviceInterval);
+    };
+  }, [fetchSwappers, fetchDevices]);
 
   useEffect(() => {
     if (swappers.length === 0) return;
@@ -368,11 +447,16 @@ export default function PhaseSwapperManager() {
       const res = await fetch(`${API_URL}/api/iot/phase-swappers`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName.trim(), phase: newPhase, loadType: newLoadType || "Residential" })
+        body: JSON.stringify({
+          name: newName.trim(),
+          phase: newPhase,
+          loadType: newLoadType || "Residential",
+          ...(newDtmsId ? { dtmsId: newDtmsId } : {}),
+        })
       });
       if (res.ok) {
         setShowRegister(false);
-        setNewName(""); setNewPhase("R"); setNewLoadType("");
+        setNewName(""); setNewPhase("R"); setNewLoadType(""); setNewDtmsId("");
         fetchSwappers();
       } else {
         const d = await res.json();
@@ -491,7 +575,14 @@ export default function PhaseSwapperManager() {
 
       {showRegister && (
         <div className="bg-white border border-border rounded-xl shadow-sm p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Register New Phase Swapper (DPS)</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Map the DPS to the DTMS whose grid it belongs to. The DTMS supplies the three-phase reference,
+              while the DPS reports only the phase it is currently connected to.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-600 block mb-1">Device Name / ID</label>
               <input
@@ -524,7 +615,46 @@ export default function PhaseSwapperManager() {
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
+            <div>
+              <label className="text-xs font-medium text-slate-600 block mb-1">
+                Mapped DTMS <span className="text-slate-400 font-normal">(recommended)</span>
+              </label>
+              <select
+                value={newDtmsId}
+                onChange={e => setNewDtmsId(e.target.value)}
+                className={`w-full text-xs border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 ${
+                  newDtmsId ? "border-border" : "border-amber-300 bg-amber-50/40"
+                }`}
+              >
+                <option value="">Not mapped</option>
+                {dtmsCandidates.map(d => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.deviceId}{d.name ? ` · ${d.name}` : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] mt-1 text-slate-400">
+                {dtmsCandidates.length > 0 ? (
+                  "Telemetry is interpreted against this DTMS."
+                ) : (
+                  <>
+                    No DTMS found.{" "}
+                    <Link href="/admin/devices" className="text-primary font-bold hover:underline">
+                      Register a DTMS
+                    </Link>{" "}
+                    first.
+                  </>
+                )}
+              </p>
+            </div>
           </div>
+          {!newDtmsId && (
+            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-700 flex items-start gap-2">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              This DPS will not be tied to a DTMS. You can still register it, but mapping is needed for
+              DTMS-referenced balancing and diagnostics.
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button onClick={() => setShowRegister(false)} className="text-xs font-bold text-slate-600 px-3 py-1.5 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer">Cancel</button>
             <button onClick={handleRegister} disabled={registering || !newName.trim()} className="text-xs font-bold bg-primary text-white px-3 py-1.5 rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer">

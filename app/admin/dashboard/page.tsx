@@ -5,43 +5,45 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { LogOut, LayoutDashboard, FileText, RefreshCw, Radio, Menu, X, Zap, ChevronLeft, ChevronRight, ShieldAlert, Shuffle, Cpu, Monitor } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import {
+  normalizeHistoryEntries,
+  normalizeLatestFromLogs,
+  normalizeLatestPayload,
+  type NormalizedHistoryEntry,
+  type NormalizedLatest,
+  type NormalizedPhaseReading,
+} from "../../lib/telemetry";
+import { getDeviceHardwareType, hardwareTypeLabel, normalizeHardwareType, type HardwareType } from "../../lib/device-types";
 
-interface PhaseData {
-  voltage: number;
-  current: number;
-  power: number;
-  energy: number;
-  frequency: number;
-  pf: number;
-}
-
-interface LatestData {
-  timestamp: string;
-  phases: { R: PhaseData; Y: PhaseData; B: PhaseData };
-  neutralCurrent: number;
-}
-
-interface HistoryEntry {
-  time: string;
-  R_current: number; Y_current: number; B_current: number;
-  R_voltage: number; Y_voltage: number; B_voltage: number;
-  R_power: number; Y_power: number; B_power: number;
-  R_energy: number; Y_energy: number; B_energy: number;
-  R_freq: number; Y_freq: number; B_freq: number;
-  R_pf: number; Y_pf: number; B_pf: number;
-  neutral: number;
-}
+type PhaseData = NormalizedPhaseReading;
+type LatestData = NormalizedLatest;
+type HistoryEntry = NormalizedHistoryEntry;
 
 interface DeviceInfo {
   deviceId: string;
   hasData: boolean;
+  deviceType?: HardwareType | string | null;
+  name?: string;
+  status?: string;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 const WINDOW_MS = 3 * 60 * 60 * 1000;
 const STEP_MS = 60 * 60 * 1000;
 
-function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseData; color: string; icon: string }) {
+function PhaseCard({
+  label,
+  data,
+  color,
+  icon,
+  reported = true,
+}: {
+  label: string;
+  data: PhaseData;
+  color: string;
+  icon: string;
+  reported?: boolean;
+}) {
   const params = [
     { key: "Voltage", value: `${data.voltage.toFixed(1)} V` },
     { key: "Current", value: `${data.current.toFixed(3)} A` },
@@ -52,10 +54,15 @@ function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseDat
   ];
 
   return (
-    <div className="bg-white border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in">
+    <div className={`bg-white border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in ${reported ? "" : "opacity-60"}`}>
       <div className="flex items-center gap-3 mb-4 pb-3 border-b border-border">
         <div className="w-8 h-8 flex items-center justify-center text-xs font-bold rounded-md" style={{ backgroundColor: color, color: '#fff' }}>{icon}</div>
         <span className="font-bold text-sm text-slate-900">{label}</span>
+        {!reported && (
+          <span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+            Not reported
+          </span>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         {params.map((p) => (
@@ -66,6 +73,28 @@ function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseDat
         ))}
       </div>
     </div>
+  );
+}
+
+function HardwareBadge({ type }: { type?: HardwareType | string | null }) {
+  const normalized = normalizeHardwareType(type);
+  if (!normalized) {
+    return (
+      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+        Type unknown
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+        normalized === "DTMS"
+          ? "text-blue-700 bg-blue-50 border-blue-200"
+          : "text-purple-700 bg-purple-50 border-purple-200"
+      }`}
+    >
+      {hardwareTypeLabel(normalized)}
+    </span>
   );
 }
 
@@ -130,17 +159,73 @@ export default function AdminDashboard() {
   const fetchDeviceList = useCallback(async () => {
     const token = localStorage.getItem("adminToken");
     if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
     try {
-      const res = await fetch(`${API_URL}/api/iot/active-devices`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const d = await res.json();
-        const raw = d.devices || d.activeDevices || [];
-        const devices = raw.map((item: any) => typeof item === 'string' ? { deviceId: item, hasData: true } : item);
-        setDeviceList(devices);
-        if (devices.length > 0 && !selectedDevice) setSelectedDevice(devices[0].deviceId);
+      const [activeRes, allRes] = await Promise.all([
+        fetch(`${API_URL}/api/iot/active-devices`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/iot/devices`, { headers }).catch(() => null),
+      ]);
+
+      const allDevices: DeviceInfo[] = [];
+      if (allRes?.ok) {
+        const d = await allRes.json();
+        const raw = d.devices || [];
+        for (const item of raw) {
+          if (typeof item === "string") {
+            allDevices.push({ deviceId: item, hasData: true });
+          } else if (item?.deviceId) {
+            allDevices.push({
+              deviceId: item.deviceId,
+              hasData: item.status !== "offline",
+              deviceType: getDeviceHardwareType(item) ?? item.deviceType ?? null,
+              name: item.name,
+              status: item.status,
+            });
+          }
+        }
       }
+
+      let devices: DeviceInfo[] = [];
+      if (activeRes?.ok) {
+        const d = await activeRes.json();
+        const raw = d.devices || d.activeDevices || [];
+        devices = raw
+          .map((item: unknown) => {
+            if (typeof item === "string") return { deviceId: item, hasData: true };
+            const record = item as Partial<DeviceInfo> & Record<string, unknown>;
+            return {
+              ...record,
+              deviceId: String(record.deviceId || ""),
+              hasData: typeof record.hasData === "boolean" ? record.hasData : true,
+              deviceType:
+                getDeviceHardwareType(record) ??
+                (record.deviceType as HardwareType | string | null | undefined) ??
+                null,
+            };
+          })
+          .filter((item: DeviceInfo) => !!item.deviceId);
+      }
+
+      // Show every known device, not only the ones the active-devices endpoint
+      // currently reports. A DTMS that is logging telemetry must still be
+      // selectable even if another device is the most recent "active" one.
+      const merged = new Map<string, DeviceInfo>();
+      for (const device of allDevices) merged.set(device.deviceId, device);
+      for (const device of devices) {
+        const existing = merged.get(device.deviceId);
+        merged.set(device.deviceId, {
+          ...existing,
+          ...device,
+          deviceType: device.deviceType ?? existing?.deviceType ?? null,
+          name: device.name ?? existing?.name,
+          status: device.status ?? existing?.status,
+        });
+      }
+      devices = Array.from(merged.values());
+      devices.sort((a, b) => Number(b.hasData) - Number(a.hasData));
+
+      setDeviceList(devices);
+      if (devices.length > 0 && !selectedDevice) setSelectedDevice(devices[0].deviceId);
     } catch {}
   }, [selectedDevice]);
 
@@ -168,28 +253,47 @@ export default function AdminDashboard() {
     if (!token) return;
     const headers = { Authorization: `Bearer ${token}` };
     const deviceId = selectedDevice;
+    if (!deviceId) return;
 
     if (latestAbortRef.current) latestAbortRef.current.abort();
     const controller = new AbortController();
     latestAbortRef.current = controller;
     try {
-      const res = await fetch(`${API_URL}/api/iot/latest?device_id=${deviceId}`, { headers, signal: controller.signal });
+      let normalized: NormalizedLatest | null = null;
+      const res = await fetch(`${API_URL}/api/iot/latest?device_id=${encodeURIComponent(deviceId)}`, {
+        headers,
+        signal: controller.signal,
+      });
       if (res.status === 401) {
         localStorage.removeItem("adminToken");
         localStorage.removeItem("adminRole");
         router.push("/admin/login");
         return;
       }
-      setHasTried(true);
       if (res.ok) {
-        const d = await res.json();
-        if (d.phases) {
-          setLatest(d as LatestData);
-          setConnected(true);
-        } else {
-          setLatest(null);
-          setConnected(true);
+        normalized = normalizeLatestPayload(await res.json());
+      }
+
+      // DTMS data is written through the telemetry log pipeline. If /latest does
+      // not expose the phases shape, read the newest row from /logs instead.
+      if (!normalized) {
+        const logsRes = await fetch(
+          `${API_URL}/api/iot/logs?device_id=${encodeURIComponent(deviceId)}&page=0&pageSize=10`,
+          { headers, signal: controller.signal }
+        );
+        if (logsRes.ok) {
+          normalized = normalizeLatestFromLogs(await logsRes.json());
         }
+      }
+
+      setHasTried(true);
+      if (normalized) {
+        setLatest(normalized);
+        setConnected(true);
+        lastFetchRef.current = Date.now();
+      } else {
+        setLatest(null);
+        setConnected(true);
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -203,17 +307,28 @@ export default function AdminDashboard() {
     if (!token) return;
     const headers = { Authorization: `Bearer ${token}` };
     const deviceId = selectedDevice;
+    if (!deviceId) return;
+
+    const range = `device_id=${encodeURIComponent(deviceId)}&from=${start.toISOString()}&to=${end.toISOString()}`;
 
     try {
-      const res = await fetch(
-        `${API_URL}/api/iot/history?device_id=${deviceId}&from=${start.toISOString()}&to=${end.toISOString()}`,
-        { headers }
-      );
-      if (res.ok) {
-        const h = await res.json();
-        if (h.data && h.data.length > 0) setHistory(h.data);
-        else setHistory([]);
+      let entries: NormalizedHistoryEntry[] = [];
+      const res = await fetch(`${API_URL}/api/iot/history?${range}`, { headers });
+      if (res.ok) entries = normalizeHistoryEntries(await res.json());
+
+      if (entries.length === 0) {
+        const logsRes = await fetch(`${API_URL}/api/iot/logs?${range}&page=0&pageSize=300`, { headers });
+        if (logsRes.ok) entries = normalizeHistoryEntries(await logsRes.json());
       }
+
+      entries = [...entries].sort((a, b) => {
+        const ta = Date.parse(a.time);
+        const tb = Date.parse(b.time);
+        if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
+        return ta - tb;
+      });
+
+      setHistory(entries);
     } catch {}
   }, [selectedDevice]);
 
@@ -391,14 +506,15 @@ export default function AdminDashboard() {
     router.push("/");
   };
 
+  const selectedDeviceInfo = deviceList.find((device) => device.deviceId === selectedDevice);
+  const selectedDeviceType = normalizeHardwareType(selectedDeviceInfo?.deviceType);
+
   const currentHistory = history.map((h) => ({
     time: h.time,
     "R-Phase": h.R_current,
     "Y-Phase": h.Y_current,
     "B-Phase": h.B_current,
-  }));
-
-  const voltageHistory = history.map((h) => ({
+  }));  const voltageHistory = history.map((h) => ({
     time: h.time,
     "R-Phase": h.R_voltage,
     "Y-Phase": h.Y_voltage,
@@ -522,7 +638,7 @@ export default function AdminDashboard() {
             <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 -ml-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all cursor-pointer">
               <Menu size={20} strokeWidth={2} />
             </button>
-            <span className="text-sm md:text-base font-bold text-slate-900 tracking-tight truncate">Energy Monitoring System</span>
+            <span className="text-sm md:text-base font-bold text-slate-900 tracking-tight truncate">System Dashboard</span>
           </div>
           <div className="flex items-center gap-1.5 md:gap-3 text-xs md:text-sm flex-shrink-0">
             <span className="px-2 md:px-3 py-1.5 border border-primary/20 bg-primary/5 text-primary rounded-lg font-bold text-xs md:text-sm whitespace-nowrap">
@@ -541,21 +657,47 @@ export default function AdminDashboard() {
                 onChange={(e) => setSelectedDevice(e.target.value)}
                 className="text-xs md:text-sm font-bold bg-slate-50 border border-border px-2 md:px-3 py-1.5 rounded-lg text-slate-900 cursor-pointer outline-none hover:bg-slate-100 transition-colors focus:ring-2 focus:ring-primary/20 focus:border-primary font-mono"
               >
-                {deviceList.map((s) => (
-                  <option key={s.deviceId} value={s.deviceId}>{s.deviceId}</option>
-                ))}
+                {deviceList.map((s) => {
+                  const type = normalizeHardwareType(s.deviceType);
+                  return (
+                    <option key={s.deviceId} value={s.deviceId}>
+                      {s.deviceId}{type ? ` · ${hardwareTypeLabel(type)}` : ""}
+                    </option>
+                  );
+                })}
               </select>
+              <HardwareBadge type={selectedDeviceInfo?.deviceType} />
+              {latest?.source === "dtms" && (
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                  DTMS log feed
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-3 text-xs flex-wrap">
-              <span className={`inline-flex items-center gap-1.5 font-medium ${espConnected ? 'text-green-600' : 'text-red-500'}`}>
+              {latest && latest.reportedPhases.length < 3 && (
+                <span className="inline-flex items-center gap-1.5 font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  Single-phase: {latest.reportedPhases.join(", ")} reported
+                </span>
+              )}
+              <span className={`inline-flex items-center gap-1.5 font-medium ${
+                selectedDeviceType === "DTMS"
+                  ? (latest ? 'text-green-600' : 'text-amber-600')
+                  : (espConnected ? 'text-green-600' : 'text-red-500')
+              }`}>
                 <Radio size={12} strokeWidth={2} />
-                {espConnected ? 'Connected' : 'Disconnected'}
+                {selectedDeviceType === "DTMS"
+                  ? (latest ? 'DTMS reporting' : 'Awaiting telemetry')
+                  : (espConnected ? 'Connected' : 'Disconnected')}
               </span>
-              <span className={`inline-flex items-center gap-1.5 font-medium ${connected ? 'text-green-600' : 'text-red-500'}`}>
-                <span className={`inline-block w-2 h-2 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`} />
-                {connected ? 'Live' : 'Error'}
+              <span className={`inline-flex items-center gap-1.5 font-medium ${
+                connected && latest ? 'text-green-600' : connected ? 'text-amber-600' : 'text-red-500'
+              }`}>
+                <span className={`inline-block w-2 h-2 rounded-full ${
+                  connected && latest ? 'bg-green-500 animate-pulse' : connected ? 'bg-amber-500' : 'bg-red-500'
+                }`} />
+                {connected ? (latest ? 'Live' : 'No data') : 'Error'}
               </span>
-              {connected && <span className="text-slate-400 font-medium">{ago}</span>}
+              {latest && <span className="text-slate-400 font-medium">{ago}</span>}
             </div>
           </div>
 
@@ -567,9 +709,9 @@ export default function AdminDashboard() {
           ) : (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <PhaseCard label="R-Phase" data={latest.phases.R} color="#dc2626" icon="R" />
-                <PhaseCard label="Y-Phase" data={latest.phases.Y} color="#d97706" icon="Y" />
-                <PhaseCard label="B-Phase" data={latest.phases.B} color="#2563eb" icon="B" />
+                <PhaseCard label="R-Phase" data={latest.phases.R} color="#dc2626" icon="R" reported={latest.reportedPhases.includes("R")} />
+                <PhaseCard label="Y-Phase" data={latest.phases.Y} color="#d97706" icon="Y" reported={latest.reportedPhases.includes("Y")} />
+                <PhaseCard label="B-Phase" data={latest.phases.B} color="#2563eb" icon="B" reported={latest.reportedPhases.includes("B")} />
                 <NeutralCard current={latest.neutralCurrent} />
               </div>
 

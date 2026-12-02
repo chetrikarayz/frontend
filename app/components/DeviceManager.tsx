@@ -1,13 +1,41 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Monitor, Radio, WifiOff, RotateCcw, Download, RefreshCw, Zap, Trash2, Clock, AlertTriangle, Cpu, ChevronDown, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import {
+  Monitor,
+  Radio,
+  WifiOff,
+  RotateCcw,
+  Download,
+  RefreshCw,
+  Zap,
+  AlertTriangle,
+  Cpu,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  X,
+  CheckCircle,
+  Link2,
+} from "lucide-react";
+import {
+  getDeviceHardwareType,
+  hardwareIdFromSwapperName,
+  normalizeHardwareType,
+  type HardwareType,
+} from "../lib/device-types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
 interface Device {
   _id: string;
   deviceId: string;
+  name?: string;
+  location?: string;
+  deviceType?: HardwareType | string | null;
+  dtmsId?: string | null;
+  dtms_id?: string | null;
   firmwareVersion: string;
   apiKey: string;
   lastSeen: string;
@@ -21,9 +49,36 @@ interface Device {
   status: "online" | "offline" | "fault";
 }
 
-interface CommandResult {
-  message: string;
-  command: any;
+interface SwapperRecord {
+  name: string;
+  currentPhase?: string;
+  dtmsId?: string | null;
+  dtms_id?: string | null;
+}
+
+type TypeFilter = "ALL" | HardwareType;
+
+function TypeBadge({ type }: { type?: HardwareType | string | null }) {
+  const normalized = normalizeHardwareType(type);
+  if (normalized === "DTMS") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+        DTMS
+      </span>
+    );
+  }
+  if (normalized === "DPS") {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
+        DPS
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+      Unspecified
+    </span>
+  );
 }
 
 export default function DeviceManager() {
@@ -34,7 +89,16 @@ export default function DeviceManager() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [expandedDevice, setExpandedDevice] = useState<string | null>(null);
-  const [commanding, setCommanding] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("ALL");
+
+  // DTMS pre-registration
+  const [showRegister, setShowRegister] = useState(false);
+  const [regDeviceId, setRegDeviceId] = useState("");
+  const [regName, setRegName] = useState("");
+  const [regLocation, setRegLocation] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [regError, setRegError] = useState("");
+  const [regSuccess, setRegSuccess] = useState("");
 
   // Command form
   const [cmdDeviceId, setCmdDeviceId] = useState("");
@@ -46,15 +110,46 @@ export default function DeviceManager() {
 
   const fetchDevices = useCallback(async () => {
     if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
     try {
-      const res = await fetch(`${API_URL}/api/iot/devices`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setDevices(d.devices || []);
-        setOnlineCount(d.onlineCount ?? 0);
-        setOfflineCount(d.offlineCount ?? 0);
+      const [devRes, swapperRes] = await Promise.all([
+        fetch(`${API_URL}/api/iot/devices`, { headers }),
+        fetch(`${API_URL}/api/iot/phase-swappers`, { headers }).catch(() => null),
+      ]);
+
+      // Build a DPS -> DTMS mapping fallback from the phase-swapper records.
+      const mappings: Record<string, { dtmsId: string | null; phase?: string }> = {};
+      if (swapperRes?.ok) {
+        const sd = await swapperRes.json();
+        for (const swapper of (sd.swappers || []) as SwapperRecord[]) {
+          const hardwareId = hardwareIdFromSwapperName(swapper.name || "");
+          if (!hardwareId) continue;
+          mappings[hardwareId] = {
+            dtmsId: swapper.dtmsId ?? swapper.dtms_id ?? null,
+            phase: swapper.currentPhase,
+          };
+        }
+      }
+
+      if (devRes.ok) {
+        const d = await devRes.json();
+        const raw = (d.devices || []) as Device[];
+        const enriched = raw.map((device) => {
+          const declared = getDeviceHardwareType(device as unknown as Record<string, unknown>);
+          const mappedDtms = device.dtmsId ?? device.dtms_id ?? mappings[device.deviceId]?.dtmsId ?? null;
+          const looksLikeDps = !!mappings[device.deviceId] || !!mappedDtms;
+          const inferred = declared ?? (looksLikeDps ? "DPS" : null);
+          return {
+            ...device,
+            deviceType: inferred ?? device.deviceType ?? null,
+            dtmsId: mappedDtms,
+          };
+        });
+        setDevices(enriched);
+        setOnlineCount(d.onlineCount ?? enriched.filter((device) => device.status === "online").length);
+        setOfflineCount(d.offlineCount ?? enriched.filter((device) => device.status === "offline").length);
+      } else {
+        setError("Failed to load devices");
       }
     } catch {
       setError("Failed to load devices");
@@ -68,6 +163,54 @@ export default function DeviceManager() {
     const interval = setInterval(fetchDevices, 10000);
     return () => clearInterval(interval);
   }, [fetchDevices]);
+
+  const dtmsCount = devices.filter((d) => normalizeHardwareType(d.deviceType) === "DTMS").length;
+  const dpsCount = devices.filter((d) => normalizeHardwareType(d.deviceType) === "DPS").length;
+  const filteredDevices = devices.filter(
+    (d) => typeFilter === "ALL" || normalizeHardwareType(d.deviceType) === typeFilter
+  );
+
+  const handleRegisterDtms = async () => {
+    if (!token || !regDeviceId.trim()) return;
+    setRegistering(true);
+    setRegError("");
+    setRegSuccess("");
+    try {
+      const res = await fetch(`${API_URL}/api/iot/devices`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: regDeviceId.trim(),
+          name: regName.trim(),
+          location: regLocation.trim(),
+          deviceType: "DTMS",
+        }),
+      });
+      if (res.ok) {
+        setRegSuccess(`DTMS ${regDeviceId.trim()} registered. It can now be selected when mapping a DPS.`);
+        setRegDeviceId("");
+        setRegName("");
+        setRegLocation("");
+        setShowRegister(false);
+        fetchDevices();
+        setTimeout(() => setRegSuccess(""), 5000);
+      } else {
+        let message = "Registration failed";
+        if (res.status === 404 || res.status === 405) {
+          message =
+            "This backend does not expose manual device registration yet. A new DTMS will appear automatically after its first heartbeat/data packet.";
+        } else {
+          const d = await res.json().catch(() => ({}));
+          message = d.error || message;
+        }
+        setRegError(message);
+      }
+    } catch {
+      setRegError("Network error during registration");
+    } finally {
+      setRegistering(false);
+    }
+  };
 
   const sendCommand = async () => {
     if (!token || !cmdDeviceId.trim()) return;
@@ -97,7 +240,6 @@ export default function DeviceManager() {
       });
 
       if (res.ok) {
-        const d = await res.json();
         setSuccess(`Command '${cmdType}' sent to ${cmdDeviceId.trim()}`);
       } else {
         const d = await res.json();
@@ -133,23 +275,9 @@ export default function DeviceManager() {
     return <span className="text-red-500 font-medium">Poor</span>;
   };
 
-  const commandIcon = (type: string) => {
-    switch (type) {
-      case "restart": return <RotateCcw size={14} />;
-      case "ota": return <Download size={14} />;
-      case "reset_energy": return <Zap size={14} />;
-      case "clear_logs": return <Trash2 size={14} />;
-      case "sync_time": return <Clock size={14} />;
-      default: return <Cpu size={14} />;
-    }
-  };
-
   const toggleExpand = (deviceId: string) => {
     setExpandedDevice(expandedDevice === deviceId ? null : deviceId);
   };
-
-  const displayOnline = onlineCount;
-  const displayOffline = offlineCount;
 
   if (loading) {
     return (
@@ -162,7 +290,7 @@ export default function DeviceManager() {
   return (
     <div className="space-y-6">
       {/* Stats bar */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Monitor size={14} className="text-primary" /> Total Devices
@@ -171,21 +299,120 @@ export default function DeviceManager() {
         </div>
         <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
+            <Radio size={14} className="text-blue-500" /> DTMS
+          </div>
+          <p className="text-2xl font-bold text-blue-600">{dtmsCount}</p>
+          <p className="text-[10px] text-slate-400">3-phase grid monitors</p>
+        </div>
+        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
+            <Zap size={14} className="text-purple-500" /> DPS
+          </div>
+          <p className="text-2xl font-bold text-purple-600">{dpsCount}</p>
+          <p className="text-[10px] text-slate-400">single-phase swappers</p>
+        </div>
+        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Radio size={14} className="text-green-500" /> Online
           </div>
-          <p className="text-2xl font-bold text-green-600">{displayOnline}</p>
+          <p className="text-2xl font-bold text-green-600">{onlineCount}</p>
         </div>
         <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <WifiOff size={14} className="text-slate-400" /> Offline
           </div>
-          <p className="text-2xl font-bold text-slate-400">{displayOffline}</p>
+          <p className="text-2xl font-bold text-slate-400">{offlineCount}</p>
         </div>
-        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
-          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
-            <RefreshCw size={14} className="text-primary" /> Auto-refresh
+      </div>
+
+      {/* DTMS registration */}
+      <div className="bg-white border border-border rounded-xl shadow-sm">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border gap-3">
+          <div className="flex items-center gap-2">
+            <Radio size={16} className="text-blue-500" />
+            <h3 className="text-sm font-bold text-slate-900">Register DTMS</h3>
+            <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full hidden sm:inline">
+              pre-provision for DPS mapping
+            </span>
           </div>
-          <p className="text-2xl font-bold text-slate-900">10s</p>
+          <button
+            onClick={() => { setShowRegister(!showRegister); setRegError(""); }}
+            className="flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-50 border border-border px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            {showRegister ? <X size={14} /> : <Plus size={14} />}
+            {showRegister ? "Close" : "New DTMS"}
+          </button>
+        </div>
+
+        <div className="px-4 md:px-5 py-3">
+          <p className="text-[11px] text-slate-500">
+            DTMS units auto-register on their first heartbeat, so a new unit will appear here on its own.
+            Register it in advance if you want to map DPS devices to it before it comes online.{" "}
+            <Link href="/admin/phase-swappers" className="text-primary font-bold hover:underline">
+              Register a DPS on Phase Swappers →
+            </Link>
+          </p>
+
+          {regSuccess && (
+            <div className="mt-3 p-2.5 bg-green-50 border border-green-200 rounded-lg text-xs text-green-700 flex items-center gap-2">
+              <CheckCircle size={14} /> {regSuccess}
+            </div>
+          )}
+          {regError && (
+            <div className="mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-start gap-2">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" /> {regError}
+            </div>
+          )}
+
+          {showRegister && (
+            <div className="mt-3 p-4 bg-slate-50 border border-border rounded-lg space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">DTMS Device ID</label>
+                  <input
+                    value={regDeviceId}
+                    onChange={e => setRegDeviceId(e.target.value)}
+                    placeholder="e.g. DTMS-0001"
+                    className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 font-mono"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">Must match the ID the hardware sends</p>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">Name / Site</label>
+                  <input
+                    value={regName}
+                    onChange={e => setRegName(e.target.value)}
+                    placeholder="e.g. Rashmi Feeder 3"
+                    className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">Location</label>
+                  <input
+                    value={regLocation}
+                    onChange={e => setRegLocation(e.target.value)}
+                    placeholder="e.g. Chittorgarh"
+                    className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <Link
+                  href="/admin/phase-swappers"
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-primary hover:text-primary/80"
+                >
+                  <Link2 size={12} /> Registering a DPS instead? Use Phase Swappers →
+                </Link>
+                <button
+                  onClick={handleRegisterDtms}
+                  disabled={registering || !regDeviceId.trim()}
+                  className="flex items-center justify-center gap-1.5 text-xs font-bold bg-primary text-white px-4 py-1.5 rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {registering ? <><RefreshCw size={13} className="animate-spin" /> Registering...</> : <><Plus size={13} /> Register DTMS</>}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -262,23 +489,45 @@ export default function DeviceManager() {
 
       {/* Device Table */}
       <div className="bg-white border border-border rounded-xl shadow-sm">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-5 py-4 border-b border-border gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
             <Monitor size={16} className="text-primary" />
             <h3 className="text-sm font-bold text-slate-900">Device Fleet</h3>
             <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">{devices.length} devices</span>
           </div>
-          <button
-            onClick={fetchDevices}
-            className="flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-border px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            <RefreshCw size={14} /> Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            {(["ALL", "DTMS", "DPS"] as const).map((filter) => (
+              <button
+                key={filter}
+                onClick={() => setTypeFilter(filter)}
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                  typeFilter === filter
+                    ? "bg-primary text-white border-primary"
+                    : "bg-white text-slate-500 border-border hover:bg-slate-50"
+                }`}
+              >
+                {filter === "ALL" ? "All" : filter}
+                <span className="ml-1 opacity-70">
+                  {filter === "ALL" ? devices.length : filter === "DTMS" ? dtmsCount : dpsCount}
+                </span>
+              </button>
+            ))}
+            <button
+              onClick={fetchDevices}
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-border px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
         </div>
 
         {devices.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-400">
             No devices registered. Devices auto-register when they send their first heartbeat or data.
+          </div>
+        ) : filteredDevices.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">
+            No {typeFilter} devices found. Type is shown when the backend reports <code className="font-mono">deviceType</code>.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -286,6 +535,8 @@ export default function DeviceManager() {
               <thead>
                 <tr className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider">
                   <th className="text-left px-5 py-3">Device ID</th>
+                  <th className="text-left px-4 py-3">Type</th>
+                  <th className="text-left px-4 py-3">Mapped DTMS</th>
                   <th className="text-left px-4 py-3">Status</th>
                   <th className="text-left px-4 py-3">FW Version</th>
                   <th className="text-left px-4 py-3">Signal</th>
@@ -295,37 +546,57 @@ export default function DeviceManager() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {devices.map(d => (
-                  <tr key={d._id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-3">
-                      <span className="font-bold text-slate-900 font-mono text-[11px]">{d.deviceId}</span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1.5">
-                        {statusDot(d.status)}
-                        <span className={`font-bold capitalize ${
-                          d.status === "online" ? "text-green-600" :
-                          d.status === "fault" ? "text-red-600" :
-                          "text-slate-400"
-                        }`}>{d.status}</span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-slate-600">v{d.firmwareVersion}</td>
-                    <td className="px-4 py-3 text-slate-600">{rssiBars(d.rssi)}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600">{formatUptime(d.uptime)}</td>
-                    <td className="px-4 py-3 text-slate-500">
-                      {d.lastSeen ? new Date(d.lastSeen).toLocaleString() : "Never"}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <button
-                        onClick={() => toggleExpand(d.deviceId)}
-                        className="inline-flex items-center gap-1 text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
-                      >
-                        {expandedDevice === d.deviceId ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {filteredDevices.map(d => {
+                  const type = normalizeHardwareType(d.deviceType);
+                  return (
+                    <tr key={d._id || d.deviceId} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-5 py-3">
+                        <span className="font-bold text-slate-900 font-mono text-[11px]">{d.deviceId}</span>
+                        {d.name && <div className="text-[10px] text-slate-400 mt-0.5">{d.name}</div>}
+                      </td>
+                      <td className="px-4 py-3"><TypeBadge type={d.deviceType} /></td>
+                      <td className="px-4 py-3">
+                        {type === "DPS" ? (
+                          d.dtmsId ? (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-slate-700">
+                              <Link2 size={11} className="text-slate-400" /> {d.dtmsId}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                              Not mapped
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1.5">
+                          {statusDot(d.status)}
+                          <span className={`font-bold capitalize ${
+                            d.status === "online" ? "text-green-600" :
+                            d.status === "fault" ? "text-red-600" :
+                            "text-slate-400"
+                          }`}>{d.status}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">v{d.firmwareVersion}</td>
+                      <td className="px-4 py-3 text-slate-600">{rssiBars(d.rssi)}</td>
+                      <td className="px-4 py-3 font-mono text-slate-600">{formatUptime(d.uptime)}</td>
+                      <td className="px-4 py-3 text-slate-500">
+                        {d.lastSeen ? new Date(d.lastSeen).toLocaleString() : "Never"}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          onClick={() => toggleExpand(d.deviceId)}
+                          className="inline-flex items-center gap-1 text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                        >
+                          {expandedDevice === d.deviceId ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -337,10 +608,15 @@ export default function DeviceManager() {
             {(() => {
               const d = devices.find(dev => dev.deviceId === expandedDevice);
               if (!d) return null;
+              const type = normalizeHardwareType(d.deviceType);
               return (
                 <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                   <div className="space-y-2">
                     <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Hardware</h4>
+                    <div className="flex justify-between items-center py-1.5 px-2 bg-white rounded-lg border border-border">
+                      <span className="text-slate-500">Device Type</span>
+                      <TypeBadge type={d.deviceType} />
+                    </div>
                     <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
                       <span className="text-slate-500">Free Heap</span>
                       <span className="font-mono font-bold text-slate-900">{(d.freeHeap / 1024).toFixed(1)} KB</span>
@@ -368,6 +644,16 @@ export default function DeviceManager() {
                       <span className="text-slate-500">Restart Reason</span>
                       <span className="font-mono font-bold text-slate-900">{d.restartReason}</span>
                     </div>
+                    {type === "DPS" && (
+                      <div className="flex justify-between items-center py-1.5 px-2 bg-white rounded-lg border border-border">
+                        <span className="text-slate-500">Mapped DTMS</span>
+                        {d.dtmsId ? (
+                          <span className="font-mono font-bold text-slate-900">{d.dtmsId}</span>
+                        ) : (
+                          <span className="font-bold text-amber-600">Not mapped</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Actions</h4>

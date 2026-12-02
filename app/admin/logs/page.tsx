@@ -245,7 +245,7 @@ export default function AdminLogs() {
             <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 -ml-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all cursor-pointer">
               <Menu size={20} strokeWidth={2} />
             </button>
-            <span className="text-sm md:text-base font-bold text-slate-900 tracking-tight truncate">Energy Monitoring System</span>
+            <span className="text-sm md:text-base font-bold text-slate-900 tracking-tight truncate">Telemetry Logs</span>
           </div>
           <div className="flex items-center gap-1.5 md:gap-3 text-xs md:text-sm flex-shrink-0">
             <span className="text-slate-500 font-medium bg-slate-100 px-2 md:px-3 py-1.5 rounded-lg flex items-center gap-1">
