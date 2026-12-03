@@ -18,6 +18,8 @@ import {
   X,
   CheckCircle,
   Link2,
+  Pencil,
+  Save,
 } from "lucide-react";
 import {
   getDeviceHardwareType,
@@ -25,6 +27,7 @@ import {
   normalizeHardwareType,
   type HardwareType,
 } from "../lib/device-types";
+import { expireAdminSession, isUnauthorized } from "../lib/admin-session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -50,6 +53,7 @@ interface Device {
 }
 
 interface SwapperRecord {
+  _id?: string;
   name: string;
   currentPhase?: string;
   dtmsId?: string | null;
@@ -91,6 +95,15 @@ export default function DeviceManager() {
   const [expandedDevice, setExpandedDevice] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("ALL");
 
+  // Edit an already-registered device
+  const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editType, setEditType] = useState<HardwareType | "UNSPECIFIED">("UNSPECIFIED");
+  const [editDtmsId, setEditDtmsId] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState("");
+
   // DTMS pre-registration
   const [showRegister, setShowRegister] = useState(false);
   const [regDeviceId, setRegDeviceId] = useState("");
@@ -117,13 +130,20 @@ export default function DeviceManager() {
         fetch(`${API_URL}/api/iot/phase-swappers`, { headers }).catch(() => null),
       ]);
 
+      if (isUnauthorized(devRes.status) || isUnauthorized(swapperRes?.status ?? 0)) {
+        expireAdminSession();
+        return;
+      }
+
       // Build a DPS -> DTMS mapping fallback from the phase-swapper records.
       const mappings: Record<string, { dtmsId: string | null; phase?: string }> = {};
+      const swappers: SwapperRecord[] = [];
       if (swapperRes?.ok) {
         const sd = await swapperRes.json();
         for (const swapper of (sd.swappers || []) as SwapperRecord[]) {
           const hardwareId = hardwareIdFromSwapperName(swapper.name || "");
           if (!hardwareId) continue;
+          swappers.push(swapper);
           mappings[hardwareId] = {
             dtmsId: swapper.dtmsId ?? swapper.dtms_id ?? null,
             phase: swapper.currentPhase,
@@ -134,7 +154,38 @@ export default function DeviceManager() {
       if (devRes.ok) {
         const d = await devRes.json();
         const raw = (d.devices || []) as Device[];
-        const enriched = raw.map((device) => {
+        const knownIds = new Set(raw.map((device) => device.deviceId));
+
+        // Older backends only stored a PhaseSwapper row. Keep those DPS units
+        // visible and editable instead of hiding them until the next restart.
+        const synthetic: Device[] = [];
+        for (const swapper of swappers) {
+          const hardwareId = hardwareIdFromSwapperName(swapper.name || "");
+          if (!hardwareId || knownIds.has(hardwareId)) continue;
+          knownIds.add(hardwareId);
+          synthetic.push({
+            _id: `swapper:${swapper._id || hardwareId}`,
+            deviceId: hardwareId,
+            name: swapper.name,
+            location: "",
+            deviceType: "DPS",
+            dtmsId: swapper.dtmsId ?? swapper.dtms_id ?? null,
+            dtms_id: null,
+            firmwareVersion: "0.0.0",
+            apiKey: "",
+            lastSeen: "",
+            rssi: 0,
+            freeHeap: 0,
+            uptime: 0,
+            wifiStatus: "",
+            restartReason: "",
+            bootCount: 0,
+            ipAddress: "",
+            status: "offline",
+          });
+        }
+
+        const enriched = [...raw, ...synthetic].map((device) => {
           const declared = getDeviceHardwareType(device as unknown as Record<string, unknown>);
           const mappedDtms = device.dtmsId ?? device.dtms_id ?? mappings[device.deviceId]?.dtmsId ?? null;
           const looksLikeDps = !!mappings[device.deviceId] || !!mappedDtms;
@@ -146,8 +197,9 @@ export default function DeviceManager() {
           };
         });
         setDevices(enriched);
-        setOnlineCount(d.onlineCount ?? enriched.filter((device) => device.status === "online").length);
-        setOfflineCount(d.offlineCount ?? enriched.filter((device) => device.status === "offline").length);
+        setOnlineCount(enriched.filter((device) => device.status === "online").length);
+        setOfflineCount(enriched.filter((device) => device.status !== "online").length);
+        setError((prev) => (prev === "Failed to load devices" ? "" : prev));
       } else {
         setError("Failed to load devices");
       }
@@ -163,6 +215,88 @@ export default function DeviceManager() {
     const interval = setInterval(fetchDevices, 10000);
     return () => clearInterval(interval);
   }, [fetchDevices]);
+
+  const openEditDevice = (device: Device) => {
+    setEditingDeviceId(device.deviceId);
+    setEditName(device.name || "");
+    setEditLocation(device.location || "");
+    setEditType(normalizeHardwareType(device.deviceType) ?? "UNSPECIFIED");
+    setEditDtmsId(device.dtmsId ?? device.dtms_id ?? "");
+    setEditError("");
+    setError("");
+    setSuccess("");
+    setExpandedDevice(device.deviceId);
+  };
+
+  const handleSaveDevice = async () => {
+    if (!token || !editingDeviceId) return;
+    setSavingEdit(true);
+    setEditError("");
+    setSuccess("");
+    try {
+      const body: Record<string, unknown> = {
+        name: editName.trim(),
+        location: editLocation.trim(),
+        deviceType: editType === "UNSPECIFIED" ? null : editType,
+      };
+      if (editType === "DPS") body.dtmsId = editDtmsId || null;
+
+      const res = await fetch(`${API_URL}/api/iot/devices/${encodeURIComponent(editingDeviceId)}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
+
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setEditError(d.error || `Save failed (HTTP ${res.status})`);
+        return;
+      }
+
+      const d = await res.json();
+      const updated = (d.device || {}) as Partial<Device>;
+      setDevices((prev) =>
+        prev.map((device) =>
+          device.deviceId === editingDeviceId
+            ? {
+                ...device,
+                ...updated,
+                deviceType: (updated.deviceType ?? null) as HardwareType | null,
+                dtmsId: updated.dtmsId ?? null,
+              }
+            : device
+        )
+      );
+      setError("");
+      setSuccess(`Saved changes for ${editingDeviceId}.`);
+      setEditingDeviceId(null);
+      fetchDevices();
+      setTimeout(() => setSuccess(""), 5000);
+    } catch {
+      setEditError("Network error saving device");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const dtmsOptions = devices.filter((device) => {
+    if (device.deviceId === editingDeviceId) return false;
+    const type = normalizeHardwareType(device.deviceType);
+    if (type === "DPS") return false;
+    if (type === "DTMS") return true;
+    // Legacy devices may not have a type yet. Offer the ones that are not
+    // already acting as a mapped DPS so an admin can attach them.
+    return !device.dtmsId;
+  });
+  if (editDtmsId && !dtmsOptions.some((device) => device.deviceId === editDtmsId)) {
+    const currentMapping = devices.find((device) => device.deviceId === editDtmsId);
+    if (currentMapping) dtmsOptions.unshift(currentMapping);
+  }
 
   const dtmsCount = devices.filter((d) => normalizeHardwareType(d.deviceType) === "DTMS").length;
   const dpsCount = devices.filter((d) => normalizeHardwareType(d.deviceType) === "DPS").length;
@@ -186,6 +320,10 @@ export default function DeviceManager() {
           deviceType: "DTMS",
         }),
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         setRegSuccess(`DTMS ${regDeviceId.trim()} registered. It can now be selected when mapping a DPS.`);
         setRegDeviceId("");
@@ -238,6 +376,11 @@ export default function DeviceManager() {
           params
         })
       });
+
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
 
       if (res.ok) {
         setSuccess(`Command '${cmdType}' sent to ${cmdDeviceId.trim()}`);
@@ -586,13 +729,23 @@ export default function DeviceManager() {
                       <td className="px-4 py-3 text-slate-500">
                         {d.lastSeen ? new Date(d.lastSeen).toLocaleString() : "Never"}
                       </td>
-                      <td className="px-4 py-3 text-center">
-                        <button
-                          onClick={() => toggleExpand(d.deviceId)}
-                          className="inline-flex items-center gap-1 text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
-                        >
-                          {expandedDevice === d.deviceId ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        </button>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => openEditDevice(d)}
+                            className="inline-flex items-center gap-1 text-slate-400 hover:text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                            title={`Edit ${d.deviceId}`}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            onClick={() => toggleExpand(d.deviceId)}
+                            className="inline-flex items-center gap-1 text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                            title="Device details"
+                          >
+                            {expandedDevice === d.deviceId ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -616,6 +769,10 @@ export default function DeviceManager() {
                     <div className="flex justify-between items-center py-1.5 px-2 bg-white rounded-lg border border-border">
                       <span className="text-slate-500">Device Type</span>
                       <TypeBadge type={d.deviceType} />
+                    </div>
+                    <div className="flex justify-between items-center py-1.5 px-2 bg-white rounded-lg border border-border gap-3">
+                      <span className="text-slate-500">Location</span>
+                      <span className="font-bold text-slate-900 text-right">{d.location || "Not set"}</span>
                     </div>
                     <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
                       <span className="text-slate-500">Free Heap</span>
@@ -659,6 +816,12 @@ export default function DeviceManager() {
                     <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Actions</h4>
                     <div className="grid grid-cols-2 gap-2">
                       <button
+                        onClick={() => openEditDevice(d)}
+                        className="col-span-2 flex items-center justify-center gap-1.5 text-xs font-bold bg-primary text-white px-3 py-2 rounded-lg hover:bg-primary/90 transition-colors cursor-pointer"
+                      >
+                        <Pencil size={12} /> Edit device details
+                      </button>
+                      <button
                         onClick={() => { setCmdDeviceId(d.deviceId); setCmdType("restart"); }}
                         className="flex items-center justify-center gap-1.5 text-xs font-bold bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition-colors cursor-pointer"
                       >
@@ -684,6 +847,142 @@ export default function DeviceManager() {
           </div>
         )}
       </div>
+
+      {editingDeviceId && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => { if (!savingEdit) setEditingDeviceId(null); }}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+                  <Pencil size={15} className="text-primary" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Edit device</h3>
+                  <p className="text-[11px] text-slate-400 font-mono">{editingDeviceId}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => { if (!savingEdit) setEditingDeviceId(null); }}
+                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">Name / Site</label>
+                  <input
+                    value={editName}
+                    onChange={(event) => setEditName(event.target.value)}
+                    placeholder="e.g. Rashmi Feeder 3"
+                    className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">Location</label>
+                  <input
+                    value={editLocation}
+                    onChange={(event) => setEditLocation(event.target.value)}
+                    placeholder="e.g. Chittorgarh"
+                    className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">Hardware type</label>
+                <select
+                  value={editType}
+                  onChange={(event) => {
+                    const next = event.target.value as HardwareType | "UNSPECIFIED";
+                    setEditType(next);
+                    if (next !== "DPS") setEditDtmsId("");
+                  }}
+                  className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 font-bold"
+                >
+                  <option value="DTMS">DTMS - three-phase grid monitor</option>
+                  <option value="DPS">DPS - single-phase phase swapper</option>
+                  <option value="UNSPECIFIED">Unspecified</option>
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  {editType === "DTMS"
+                    ? "Reports all three phases plus neutral. It is not mapped to another monitor."
+                    : editType === "DPS"
+                      ? "Reports only its current phase. Map it to the DTMS whose grid it references."
+                      : "Telemetry still appears on the dashboard, but typed auto-OTA firmware will not apply until a type is chosen."}
+                </p>
+              </div>
+
+              {editType === "DPS" && (
+                <div>
+                  <label className="text-xs font-medium text-slate-600 block mb-1">Mapped DTMS</label>
+                  <select
+                    value={editDtmsId}
+                    onChange={(event) => setEditDtmsId(event.target.value)}
+                    className={`w-full text-xs border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 ${
+                      editDtmsId ? "border-border" : "border-amber-300 bg-amber-50/40"
+                    }`}
+                  >
+                    <option value="">Not mapped</option>
+                    {editDtmsId && !dtmsOptions.some((device) => device.deviceId === editDtmsId) && (
+                      <option value={editDtmsId}>{editDtmsId} (current)</option>
+                    )}
+                    {dtmsOptions.map((device) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.deviceId}{device.name ? ` - ${device.name}` : ""}
+                        {normalizeHardwareType(device.deviceType) ? "" : " (untyped)"}
+                      </option>
+                    ))}
+                  </select>
+                  {dtmsOptions.length === 0 && (
+                    <p className="text-[10px] text-amber-600 mt-1">
+                      No DTMS is available yet. Register a DTMS above, then come back to map this DPS.
+                    </p>
+                  )}
+                  {!editDtmsId && (
+                    <p className="text-[10px] text-amber-600 mt-1">
+                      Without a mapping, this DPS still works but cannot be tied to a DTMS grid reference.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {editError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-start gap-2">
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" /> {editError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  onClick={() => { if (!savingEdit) setEditingDeviceId(null); }}
+                  disabled={savingEdit}
+                  className="text-xs font-bold text-slate-600 px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveDevice}
+                  disabled={savingEdit || !editingDeviceId}
+                  className="flex items-center gap-1.5 text-xs font-bold bg-primary text-white px-4 py-1.5 rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {savingEdit ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
+                  {savingEdit ? "Saving..." : "Save changes"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

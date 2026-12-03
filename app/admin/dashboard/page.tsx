@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { LogOut, LayoutDashboard, FileText, RefreshCw, Radio, Menu, X, Zap, ChevronLeft, ChevronRight, ShieldAlert, Shuffle, Cpu, Monitor } from "lucide-react";
+import { LogOut, LayoutDashboard, FileText, RefreshCw, Radio, Menu, X, Zap, ChevronLeft, ChevronRight, ShieldAlert, Shuffle, Cpu, Monitor, AlertTriangle, WifiOff } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import {
   normalizeHistoryEntries,
@@ -98,6 +98,19 @@ function HardwareBadge({ type }: { type?: HardwareType | string | null }) {
   );
 }
 
+function TelemetryLoader({ message }: { message: string }) {
+  return (
+    <div className="min-h-screen bg-[#f8fafc] flex justify-center items-center flex-col gap-4">
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-primary animate-pulse-soft">
+        <path d="M12 2L4 7V17L12 22L20 17V7L12 2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
+        <path d="M12 6L8 9V15L12 18L16 15V9L12 6Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" opacity="0.6"/>
+        <path d="M12 10L10.5 12L12 14L13.5 12L12 10Z" fill="currentColor" opacity="0.8"/>
+      </svg>
+      <div className="text-sm text-slate-500 font-medium">{message}</div>
+    </div>
+  );
+}
+
 function NeutralCard({ current }: { current: number }) {
   return (
     <div className="bg-white border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in flex flex-col">
@@ -133,6 +146,8 @@ export default function AdminDashboard() {
   const [hasTried, setHasTried] = useState(false);
   const [ago, setAgo] = useState("--");
   const [deviceList, setDeviceList] = useState<DeviceInfo[]>([]);
+  const [deviceListLoaded, setDeviceListLoaded] = useState(false);
+  const [deviceListError, setDeviceListError] = useState("");
   const [selectedDevice, setSelectedDevice] = useState("");
   const [mockMode, setMockMode] = useState(false);
   const [espConnected, setEspConnected] = useState(false);
@@ -147,6 +162,8 @@ export default function AdminDashboard() {
   const [windowStart, setWindowStart] = useState(() => new Date(Date.now() - WINDOW_MS));
   const lastFetchRef = useRef(0);
   const latestAbortRef = useRef<AbortController | null>(null);
+  const latestLoadingRef = useRef(false);
+  const latestDeviceRef = useRef("");
   const espAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -158,38 +175,68 @@ export default function AdminDashboard() {
 
   const fetchDeviceList = useCallback(async () => {
     const token = localStorage.getItem("adminToken");
-    if (!token) return;
+    if (!token) {
+      router.push("/admin/login");
+      return;
+    }
     const headers = { Authorization: `Bearer ${token}` };
+    const controller = new AbortController();
+    let didTimeout = false;
+    const timeout = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 8000);
+
     try {
       const [activeRes, allRes] = await Promise.all([
-        fetch(`${API_URL}/api/iot/active-devices`, { headers }).catch(() => null),
-        fetch(`${API_URL}/api/iot/devices`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/iot/active-devices`, { headers, signal: controller.signal }).catch(() => null),
+        fetch(`${API_URL}/api/iot/devices`, { headers, signal: controller.signal }).catch(() => null),
       ]);
 
+      // An expired/invalid session should not look like an empty fleet.
+      if (activeRes?.status === 401 || activeRes?.status === 403 ||
+          allRes?.status === 401 || allRes?.status === 403) {
+        localStorage.removeItem("adminToken");
+        localStorage.removeItem("adminRole");
+        router.push("/admin/login");
+        return;
+      }
+
+      // The full device registry is required. The active-devices endpoint is
+      // only supplementary, so a failure there must not turn a real registry
+      // error into a misleading "empty fleet" state.
+      if (!allRes?.ok) {
+        throw new Error(
+          didTimeout
+            ? "The backend did not respond within 8 seconds"
+            : allRes
+              ? `Device registry returned HTTP ${allRes.status}`
+              : "The device registry did not respond"
+        );
+      }
+
       const allDevices: DeviceInfo[] = [];
-      if (allRes?.ok) {
-        const d = await allRes.json();
-        const raw = d.devices || [];
-        for (const item of raw) {
-          if (typeof item === "string") {
-            allDevices.push({ deviceId: item, hasData: true });
-          } else if (item?.deviceId) {
-            allDevices.push({
-              deviceId: item.deviceId,
-              hasData: item.status !== "offline",
-              deviceType: getDeviceHardwareType(item) ?? item.deviceType ?? null,
-              name: item.name,
-              status: item.status,
-            });
-          }
+      const d = await allRes.json();
+      const raw = d.devices || [];
+      for (const item of raw) {
+        if (typeof item === "string") {
+          allDevices.push({ deviceId: item, hasData: true });
+        } else if (item?.deviceId) {
+          allDevices.push({
+            deviceId: item.deviceId,
+            hasData: item.status !== "offline",
+            deviceType: getDeviceHardwareType(item) ?? item.deviceType ?? null,
+            name: item.name,
+            status: item.status,
+          });
         }
       }
 
-      let devices: DeviceInfo[] = [];
+      let activeDevices: DeviceInfo[] = [];
       if (activeRes?.ok) {
-        const d = await activeRes.json();
-        const raw = d.devices || d.activeDevices || [];
-        devices = raw
+        const ad = await activeRes.json();
+        const activeRaw = ad.devices || ad.activeDevices || [];
+        activeDevices = activeRaw
           .map((item: unknown) => {
             if (typeof item === "string") return { deviceId: item, hasData: true };
             const record = item as Partial<DeviceInfo> & Record<string, unknown>;
@@ -211,7 +258,7 @@ export default function AdminDashboard() {
       // selectable even if another device is the most recent "active" one.
       const merged = new Map<string, DeviceInfo>();
       for (const device of allDevices) merged.set(device.deviceId, device);
-      for (const device of devices) {
+      for (const device of activeDevices) {
         const existing = merged.get(device.deviceId);
         merged.set(device.deviceId, {
           ...existing,
@@ -221,13 +268,26 @@ export default function AdminDashboard() {
           status: device.status ?? existing?.status,
         });
       }
-      devices = Array.from(merged.values());
+      const devices = Array.from(merged.values());
       devices.sort((a, b) => Number(b.hasData) - Number(a.hasData));
 
       setDeviceList(devices);
-      if (devices.length > 0 && !selectedDevice) setSelectedDevice(devices[0].deviceId);
-    } catch {}
-  }, [selectedDevice]);
+      setDeviceListError("");
+      setSelectedDevice((prev) =>
+        prev && devices.some((device) => device.deviceId === prev)
+          ? prev
+          : devices[0]?.deviceId || ""
+      );
+    } catch (err) {
+      const message = err instanceof Error && err.message
+        ? err.message
+        : "Unable to reach the device registry";
+      setDeviceListError(message);
+    } finally {
+      clearTimeout(timeout);
+      setDeviceListLoaded(true);
+    }
+  }, [router]);
 
   const fetchESPStatus = useCallback(async (subId: string) => {
     const token = localStorage.getItem("adminToken");
@@ -255,9 +315,20 @@ export default function AdminDashboard() {
     const deviceId = selectedDevice;
     if (!deviceId) return;
 
+    // The dashboard polls every 1.5s. Do not abort a request that is still in
+    // flight for the same device, otherwise a backend that takes longer than
+    // the poll interval would never be allowed to finish.
+    if (latestLoadingRef.current && latestDeviceRef.current === deviceId) return;
     if (latestAbortRef.current) latestAbortRef.current.abort();
+    latestLoadingRef.current = true;
+    latestDeviceRef.current = deviceId;
     const controller = new AbortController();
     latestAbortRef.current = controller;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 10000);
     try {
       let normalized: NormalizedLatest | null = null;
       const res = await fetch(`${API_URL}/api/iot/latest?device_id=${encodeURIComponent(deviceId)}`, {
@@ -296,9 +367,22 @@ export default function AdminDashboard() {
         setConnected(true);
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (timedOut) {
+          setConnected(false);
+          setHasTried(true);
+        }
+        return;
+      }
       setConnected(false);
       setHasTried(true);
+    } finally {
+      clearTimeout(timeout);
+      if (latestAbortRef.current === controller) {
+        latestAbortRef.current = null;
+        latestDeviceRef.current = "";
+        latestLoadingRef.current = false;
+      }
     }
   }, [router, selectedDevice]);
 
@@ -367,15 +451,33 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     fetchDeviceList();
+    const registryInterval = setInterval(fetchDeviceList, 15000);
+    return () => clearInterval(registryInterval);
+  }, [fetchDeviceList]);
+
+  useEffect(() => {
     if (selectedDevice) fetchESPStatus(selectedDevice);
-  }, [fetchDeviceList, fetchESPStatus, selectedDevice]);
+  }, [fetchESPStatus, selectedDevice]);
 
   useEffect(() => {
     setLatest(null);
     setHistory([]);
     fetchLatest();
     const latestInterval = setInterval(fetchLatest, 1500);
-    return () => clearInterval(latestInterval);
+    // Never leave the full-page loader running forever if /latest is slow or
+    // unreachable. After this grace period the dashboard shows its normal
+    // "Awaiting telemetry" / error state instead.
+    const connectionFallback = setTimeout(() => setHasTried(true), 6000);
+    return () => {
+      clearInterval(latestInterval);
+      clearTimeout(connectionFallback);
+      if (latestAbortRef.current) {
+        latestAbortRef.current.abort();
+        latestAbortRef.current = null;
+        latestDeviceRef.current = "";
+        latestLoadingRef.current = false;
+      }
+    };
   }, [fetchLatest]);
 
   useEffect(() => {
@@ -561,17 +663,117 @@ export default function AdminDashboard() {
     return time.substring(0, 5);
   }
 
-  if (!hasTried) {
+  if (!deviceListLoaded && !deviceListError) {
+    return <TelemetryLoader message="Connecting to the device registry..." />;
+  }
+
+  if (deviceListError && deviceList.length === 0) {
     return (
-          <div className="min-h-screen bg-[#f8fafc] flex justify-center items-center flex-col gap-4">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-primary animate-pulse-soft">
-          <path d="M12 2L4 7V17L12 22L20 17V7L12 2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
-          <path d="M12 6L8 9V15L12 18L16 15V9L12 6Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" opacity="0.6"/>
-          <path d="M12 10L10.5 12L12 14L13.5 12L12 10Z" fill="currentColor" opacity="0.8"/>
-        </svg>
-        <div className="text-sm text-slate-500 font-medium">Establishing telemetry connection...</div>
+      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-4">
+        <div className="w-full max-w-lg bg-white border border-border rounded-2xl shadow-sm p-6 md:p-8 text-center">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center">
+            <WifiOff size={22} className="text-red-500" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900 mt-4">Device registry unavailable</h1>
+          <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+            The dashboard could not load the device registry from{" "}
+            <code className="font-mono text-[11px] bg-slate-100 border border-border px-1.5 py-0.5 rounded">
+              {API_URL}
+            </code>
+            .
+          </p>
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-left">
+            <div className="flex items-start gap-2">
+              <AlertTriangle size={14} className="text-red-500 mt-0.5 shrink-0" />
+              <p className="text-[11px] text-red-700 font-medium break-words">{deviceListError}</p>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-3 leading-relaxed">
+            Make sure the backend process is running and <code className="font-mono">NEXT_PUBLIC_API_URL</code>{" "}
+            points to it. If you recently changed the MongoDB Atlas URL, confirm the cluster is reachable and the
+            database name is correct.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 mt-5">
+            <button
+              onClick={() => {
+                setDeviceListError("");
+                setDeviceListLoaded(false);
+                fetchDeviceList();
+              }}
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 text-xs font-bold bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors cursor-pointer"
+            >
+              <RefreshCw size={14} /> Retry connection
+            </button>
+            <Link
+              href="/admin/devices"
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-border px-4 py-2 rounded-lg hover:bg-slate-100 transition-colors"
+            >
+              <Monitor size={14} /> Open Devices
+            </Link>
+          </div>
+          <button
+            onClick={handleLogout}
+            className="mt-4 text-[11px] font-bold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+          >
+            Sign out
+          </button>
+        </div>
       </div>
     );
+  }
+
+  if (deviceListLoaded && deviceList.length === 0) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-4">
+        <div className="w-full max-w-lg bg-white border border-border rounded-2xl shadow-sm p-6 md:p-8 text-center">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-primary/5 border border-primary/20 flex items-center justify-center">
+            <Cpu size={22} className="text-primary" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900 mt-4">No devices registered yet</h1>
+          <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+            The telemetry backend is reachable, but this database does not contain any devices. A new DTMS or DPS
+            appears automatically after its first heartbeat or telemetry packet.
+          </p>
+          <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-left">
+            <p className="text-[11px] text-blue-800 leading-relaxed">
+              <span className="font-bold">First installation?</span> Pre-register a DTMS so DPS units can be mapped
+              to it before the DTMS comes online.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 mt-5">
+            <Link
+              href="/admin/devices"
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 text-xs font-bold bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+            >
+              <Monitor size={14} /> Open Devices
+            </Link>
+            <button
+              onClick={() => {
+                setDeviceListError("");
+                setDeviceListLoaded(false);
+                fetchDeviceList();
+              }}
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-border px-4 py-2 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <RefreshCw size={14} /> Check again
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-4">
+            This page retries automatically every 15 seconds.
+          </p>
+          <button
+            onClick={handleLogout}
+            className="mt-3 text-[11px] font-bold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasTried) {
+    return <TelemetryLoader message="Establishing telemetry connection..." />;
   }
 
   return (

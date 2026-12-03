@@ -14,8 +14,10 @@ import {
   Download,
 } from "lucide-react";
 import { normalizeHardwareType, type HardwareType } from "../lib/device-types";
+import { expireAdminSession, isUnauthorized } from "../lib/admin-session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const FIRMWARE_CHANNELS = ["stable", "beta", "rc"] as const;
 
 interface FirmwareEntry {
   version: string;
@@ -136,9 +138,16 @@ export default function FirmwareManager() {
       const res = await fetch(`${API_URL}/api/iot/firmware/versions`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         const d = await res.json();
         setFirmwares(d.firmwares || []);
+        setError((prev) => (prev === "Failed to load firmware list" ? "" : prev));
+      } else {
+        setError("Failed to load firmware list");
       }
     } catch {
       setError("Failed to load firmware list");
@@ -153,6 +162,10 @@ export default function FirmwareManager() {
       const res = await fetch(`${API_URL}/api/iot/firmware/ota-events?limit=30`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         const d = await res.json();
         setOtaEvents(d.events || []);
@@ -167,17 +180,23 @@ export default function FirmwareManager() {
     fetchOTAEvents();
   }, [fetchFirmwares, fetchOTAEvents]);
 
-  const latestByType = useMemo(() => {
-    const latest: Partial<Record<HardwareType, FirmwareEntry>> = {};
+  // The backend marks exactly one target per (hardware type, channel). Mirror
+  // that shape here so a beta build is never displayed as the stable target.
+  const latestTargets = useMemo(() => {
+    const targets: Record<HardwareType, Partial<Record<string, FirmwareEntry>>> = {
+      DTMS: {},
+      DPS: {},
+    };
     for (const fw of firmwares) {
       const type = firmwareHardwareType(fw);
       if (!type) continue;
-      const current = latest[type];
+      const channel = fw.channel || "stable";
+      const current = targets[type][channel];
       if (!current || compareVersions(fw.version, current.version) > 0) {
-        latest[type] = fw;
+        targets[type][channel] = fw;
       }
     }
-    return latest;
+    return targets;
   }, [firmwares]);
 
   const counts = useMemo(() => {
@@ -223,6 +242,11 @@ export default function FirmwareManager() {
             minDeviceVersion: fwMinVersion.trim()
           })
         });
+        if (isUnauthorized(res.status)) {
+          expireAdminSession();
+          setUploading(false);
+          return;
+        }
         if (res.ok) {
           setShowUpload(false);
           setFwDeviceType("DTMS");
@@ -249,13 +273,21 @@ export default function FirmwareManager() {
     const type = firmwareHardwareType(fw);
     if (!token || !confirm(`Delete ${type ?? "unspecified"} firmware v${fw.version}?`)) return;
     try {
-      const query = type ? `?deviceType=${type}` : "";
+      // Always scope the delete by hardware type. An empty value targets
+      // unspecified legacy firmware instead of deleting the first match.
+      const query = `?deviceType=${encodeURIComponent(type ?? "")}`;
       const res = await fetch(`${API_URL}/api/iot/firmware/${encodeURIComponent(fw.version)}${query}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.ok) fetchFirmwares();
-      else {
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
+      if (res.ok) {
+        setError("");
+        fetchFirmwares();
+      } else {
         const d = await res.json();
         setError(d.error || "Delete failed");
       }
@@ -296,8 +328,8 @@ export default function FirmwareManager() {
         <div>
           <p className="text-sm font-bold text-blue-900">Automatic OTA, scoped by hardware type</p>
           <p className="text-xs text-blue-700/80 mt-0.5">
-            DTMS and DPS devices check for updates independently. Publishing a higher version for a hardware
-            type makes it that type&apos;s auto-OTA target. Devices on an older version install it automatically;
+            DTMS and DPS devices check for updates independently. The highest version per hardware type and
+            channel is that channel&apos;s auto-OTA target. Devices on an older version install it automatically;
             no manual OTA push is required.
           </p>
         </div>
@@ -309,12 +341,20 @@ export default function FirmwareManager() {
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Radio size={14} className="text-blue-500" /> DTMS auto-OTA target
           </div>
-          {latestByType.DTMS ? (
-            <div className="flex items-center gap-2">
-              <p className="text-2xl font-bold text-slate-900 font-mono">v{latestByType.DTMS.version}</p>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-green-700 bg-green-50 border border-green-200 px-2 py-0.5 rounded-full">
-                {latestByType.DTMS.channel}
-              </span>
+          {FIRMWARE_CHANNELS.some((channel) => latestTargets.DTMS[channel]) ? (
+            <div className="space-y-1">
+              {FIRMWARE_CHANNELS.map((channel) => {
+                const target = latestTargets.DTMS[channel];
+                if (!target) return null;
+                return (
+                  <div key={channel} className="flex items-center gap-2">
+                    <span className="w-14 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {channel}
+                    </span>
+                    <p className="text-lg font-bold text-slate-900 font-mono">v{target.version}</p>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="text-sm font-bold text-slate-400">No DTMS firmware yet</p>
@@ -324,12 +364,20 @@ export default function FirmwareManager() {
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Zap size={14} className="text-purple-500" /> DPS auto-OTA target
           </div>
-          {latestByType.DPS ? (
-            <div className="flex items-center gap-2">
-              <p className="text-2xl font-bold text-slate-900 font-mono">v{latestByType.DPS.version}</p>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-green-700 bg-green-50 border border-green-200 px-2 py-0.5 rounded-full">
-                {latestByType.DPS.channel}
-              </span>
+          {FIRMWARE_CHANNELS.some((channel) => latestTargets.DPS[channel]) ? (
+            <div className="space-y-1">
+              {FIRMWARE_CHANNELS.map((channel) => {
+                const target = latestTargets.DPS[channel];
+                if (!target) return null;
+                return (
+                  <div key={channel} className="flex items-center gap-2">
+                    <span className="w-14 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {channel}
+                    </span>
+                    <p className="text-lg font-bold text-slate-900 font-mono">v{target.version}</p>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="text-sm font-bold text-slate-400">No DPS firmware yet</p>
@@ -493,9 +541,7 @@ export default function FirmwareManager() {
               <tbody className="divide-y divide-border">
                 {visibleFirmwares.map((fw, index) => {
                   const type = firmwareHardwareType(fw);
-                  const isLatestForType = type
-                    ? latestByType[type]?.version === fw.version
-                    : fw.isLatest;
+                  const isLatestForType = fw.isLatest;
                   return (
                     <tr key={`${fw.version}-${type ?? "unspecified"}-${index}`} className="hover:bg-slate-50 transition-colors">
                       <td className="px-5 py-3 font-bold text-slate-900 font-mono">v{fw.version}</td>

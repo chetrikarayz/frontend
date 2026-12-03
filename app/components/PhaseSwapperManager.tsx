@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt, Link2 } from "lucide-react";
+import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt, Link2, Pencil } from "lucide-react";
 import LoadBalanceAdvisor from "./LoadBalanceAdvisor";
 import { normalizeLatestPayload } from "../lib/telemetry";
 import { getDeviceHardwareType, hardwareIdFromSwapperName } from "../lib/device-types";
+import { expireAdminSession, isUnauthorized } from "../lib/admin-session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -28,6 +29,7 @@ interface DeviceRecord {
   deviceType?: string | null;
   hardwareType?: string | null;
   type?: string | null;
+  dtmsId?: string | null;
 }
 
 interface PhaseData {
@@ -46,23 +48,45 @@ const phaseColors: Record<string, string> = {
   R: "#dc2626", Y: "#d97706", B: "#2563eb", NONE: "#94a3b8"
 };
 
-function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay }: {
+function SwapperCard({ swapper, live, dtmsOptions, onSwap, onDelete, onClearFault, onSetDelay, onUpdateMapping }: {
   swapper: PhaseSwapper;
   live?: LiveData;
+  dtmsOptions: DeviceRecord[];
   onSwap: (id: string, phase: "R" | "Y" | "B" | "NONE") => void;
   onDelete: (id: string) => void;
   onClearFault: (id: string) => void;
   onSetDelay: (id: string, delay_ms: number) => void;
+  onUpdateMapping: (id: string, dtmsId: string | null) => Promise<boolean>;
 }) {
   const [swapOpen, setSwapOpen] = useState(false);
   const [targetPhase, setTargetPhase] = useState<"R" | "Y" | "B" | "NONE">(swapper.currentPhase);
   const [delayOpen, setDelayOpen] = useState(false);
   const [newDelay, setNewDelay] = useState(swapper.switchDelay ?? 3000);
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [mappingValue, setMappingValue] = useState(swapper.dtmsId ?? swapper.dtms_id ?? "");
+  const [savingMapping, setSavingMapping] = useState(false);
 
   const activePhase = live?.current_phase ?? swapper.currentPhase;
   const isOnline = !!live && (Date.now() - new Date(live.timestamp).getTime() < 60000);
   const phaseData = live?.phases?.[activePhase];
   const mappedDtms = swapper.dtmsId ?? swapper.dtms_id ?? null;
+  const hardwareId = hardwareIdFromSwapperName(swapper.name);
+  const mappingOptions = dtmsOptions.filter(
+    (device) => device.deviceId && device.deviceId !== hardwareId
+  );
+  if (mappedDtms && !mappingOptions.some((device) => device.deviceId === mappedDtms)) {
+    const currentMapping = dtmsOptions.find((device) => device.deviceId === mappedDtms);
+    if (currentMapping && currentMapping.deviceId !== hardwareId) {
+      mappingOptions.unshift(currentMapping);
+    }
+  }
+
+  const saveMapping = async () => {
+    setSavingMapping(true);
+    const ok = await onUpdateMapping(swapper._id, mappingValue.trim() || null);
+    setSavingMapping(false);
+    if (ok) setMappingOpen(false);
+  };
 
   return (
     <div className="bg-white border border-border rounded-xl shadow-sm overflow-hidden">
@@ -184,17 +208,66 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
         </div>
 
         {/* DTMS mapping */}
-        <div className="flex items-center gap-2 mb-4 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 mb-4 text-[11px]">
           <Link2 size={12} className="text-slate-400" />
           <span className="text-slate-500 font-medium">Mapped DTMS:</span>
-          {mappedDtms ? (
-            <span className="font-mono font-bold text-slate-700 bg-slate-100 border border-border px-2 py-0.5 rounded-md">
-              {mappedDtms}
-            </span>
+          {mappingOpen ? (
+            <>
+              <select
+                value={mappingValue}
+                onChange={(event) => setMappingValue(event.target.value)}
+                className="text-xs border border-border rounded-lg px-2 py-1 outline-none focus:ring-2 focus:ring-primary/20 max-w-[220px]"
+                autoFocus
+              >
+                <option value="">Not mapped</option>
+                {mappingValue && !mappingOptions.some((device) => device.deviceId === mappingValue) && (
+                  <option value={mappingValue}>{mappingValue} (current)</option>
+                )}
+                {mappingOptions.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.deviceId}{device.name ? ` - ${device.name}` : ""}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={saveMapping}
+                disabled={savingMapping}
+                className="text-[11px] font-bold bg-primary text-white px-2.5 py-1 rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {savingMapping ? "Saving..." : "Save"}
+              </button>
+              <button
+                onClick={() => {
+                  setMappingValue(mappedDtms ?? "");
+                  setMappingOpen(false);
+                }}
+                disabled={savingMapping}
+                className="text-[11px] font-bold text-slate-500 hover:text-slate-700 px-1.5 py-1 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </>
           ) : (
-            <span className="font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-              Not mapped
-            </span>
+            <>
+              {mappedDtms ? (
+                <span className="font-mono font-bold text-slate-700 bg-slate-100 border border-border px-2 py-0.5 rounded-md">
+                  {mappedDtms}
+                </span>
+              ) : (
+                <span className="font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  Not mapped
+                </span>
+              )}
+              <button
+                onClick={() => {
+                  setMappingValue(mappedDtms ?? "");
+                  setMappingOpen(true);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:text-primary/80 px-1.5 py-0.5 cursor-pointer"
+              >
+                <Pencil size={11} /> Edit
+              </button>
+            </>
           )}
         </div>
 
@@ -302,9 +375,16 @@ export default function PhaseSwapperManager() {
       const res = await fetch(`${API_URL}/api/iot/phase-swappers`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         const d = await res.json();
         setSwappers(d.swappers || []);
+        setError((prev) => (prev === "Failed to load phase swappers" ? "" : prev));
+      } else {
+        setError("Failed to load phase swappers");
       }
     } catch {
       setError("Failed to load phase swappers");
@@ -319,6 +399,10 @@ export default function PhaseSwapperManager() {
       const res = await fetch(`${API_URL}/api/iot/devices`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         const d = await res.json();
         setDevices(d.devices || []);
@@ -328,18 +412,24 @@ export default function PhaseSwapperManager() {
 
   const dtmsCandidates = useMemo(() => {
     const registeredDps = new Set(swappers.map((swapper) => hardwareIdFromSwapperName(swapper.name)));
-    const newHardwareId = newName.trim() ? hardwareIdFromSwapperName(newName.trim()) : "";
     return devices.filter((device) => {
       if (!device.deviceId) return false;
-      if (device.deviceId === newHardwareId) return false;
       const type = getDeviceHardwareType(device as unknown as Record<string, unknown>);
       if (type === "DPS") return false;
       if (type === "DTMS") return true;
       // Older records have no type field. Anything that is not already a
-      // registered DPS is offered as a possible DTMS.
-      return !registeredDps.has(device.deviceId);
+      // registered DPS and does not carry a DTMS mapping is offered as a
+      // possible DTMS.
+      return !registeredDps.has(device.deviceId) && !device.dtmsId;
     });
-  }, [devices, swappers, newName]);
+  }, [devices, swappers]);
+
+  const newDtmsCandidates = useMemo(() => {
+    const newHardwareId = newName.trim() ? hardwareIdFromSwapperName(newName.trim()) : "";
+    return newHardwareId
+      ? dtmsCandidates.filter((device) => device.deviceId !== newHardwareId)
+      : dtmsCandidates;
+  }, [dtmsCandidates, newName]);
 
   const fetchLiveData = useCallback(async (swapperName: string) => {
     if (!token) return;
@@ -454,6 +544,10 @@ export default function PhaseSwapperManager() {
           ...(newDtmsId ? { dtmsId: newDtmsId } : {}),
         })
       });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return;
+      }
       if (res.ok) {
         setShowRegister(false);
         setNewName(""); setNewPhase("R"); setNewLoadType(""); setNewDtmsId("");
@@ -490,6 +584,47 @@ export default function PhaseSwapperManager() {
       }
     } catch {
       setError("Network error updating switch delay");
+    }
+  };
+
+  const handleUpdateMapping = async (id: string, dtmsId: string | null): Promise<boolean> => {
+    if (!token) return false;
+    setError("");
+    setSwapMsg("");
+    try {
+      const res = await fetch(`${API_URL}/api/iot/phase-swappers/${id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ dtmsId }),
+      });
+      if (isUnauthorized(res.status)) {
+        expireAdminSession();
+        return false;
+      }
+      if (res.ok) {
+        const d = await res.json();
+        const mapped = d.swapper?.dtmsId ?? d.swapper?.dtms_id ?? null;
+        setSwappers((prev) =>
+          prev.map((swapper) =>
+            swapper._id === id ? { ...swapper, dtmsId: mapped, dtms_id: null } : swapper
+          )
+        );
+        setSwapMsg(
+          mapped
+            ? `Mapped ${d.swapper?.name ?? "DPS"} to ${mapped}`
+            : `Removed the DTMS mapping from ${d.swapper?.name ?? "DPS"}`
+        );
+        fetchSwappers();
+        fetchDevices();
+        setTimeout(() => setSwapMsg(""), 4000);
+        return true;
+      }
+      const d = await res.json();
+      setError(d.error || "Failed to update DTMS mapping");
+      return false;
+    } catch {
+      setError("Network error updating DTMS mapping");
+      return false;
     }
   };
 
@@ -539,10 +674,12 @@ export default function PhaseSwapperManager() {
           key={s._id}
           swapper={s}
           live={liveData[s.name]}
+          dtmsOptions={dtmsCandidates}
           onSwap={handleSwap}
           onDelete={handleDelete}
           onClearFault={handleClearFault}
           onSetDelay={handleSetDelay}
+          onUpdateMapping={handleUpdateMapping}
         />
       ))}
 
@@ -627,14 +764,14 @@ export default function PhaseSwapperManager() {
                 }`}
               >
                 <option value="">Not mapped</option>
-                {dtmsCandidates.map(d => (
+                {newDtmsCandidates.map(d => (
                   <option key={d.deviceId} value={d.deviceId}>
                     {d.deviceId}{d.name ? ` · ${d.name}` : ""}
                   </option>
                 ))}
               </select>
               <p className="text-[10px] mt-1 text-slate-400">
-                {dtmsCandidates.length > 0 ? (
+                {newDtmsCandidates.length > 0 ? (
                   "Telemetry is interpreted against this DTMS."
                 ) : (
                   <>

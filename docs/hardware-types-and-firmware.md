@@ -48,8 +48,55 @@ Content-Type: application/json
 }
 ```
 
-If the backend does not implement this endpoint yet, the UI shows a clear message and the
-auto-registration path still works.
+The backend now implements this endpoint and also mirrors a DPS registration into the Device
+collection, so every phase swapper is visible and editable from the Devices page.
+
+### Editing an existing device
+
+The Devices page has an **Edit** action on every row (and in the expanded details panel). It updates
+the display name, location, hardware type, and — for a DPS — the mapped DTMS:
+
+```http
+PUT /api/iot/devices/DTMS-0001
+Authorization: Bearer <adminToken>
+Content-Type: application/json
+
+{
+  "name": "Rashmi Feeder 3",
+  "location": "Chittorgarh",
+  "deviceType": "DTMS"
+}
+```
+
+For a DPS:
+
+```http
+PUT /api/iot/devices/A1B2C3D4E5
+Authorization: Bearer <adminToken>
+Content-Type: application/json
+
+{
+  "name": "Feeder 3 swapper",
+  "location": "Chittorgarh",
+  "deviceType": "DPS",
+  "dtmsId": "DTMS-0001"
+}
+```
+
+`deviceType` accepts `DTMS`, `DPS`, or `null` (Unspecified). A non-DPS device cannot keep a
+`dtmsId`; the backend clears it. Updating a DPS mapping also updates the matching phase-swapper
+record, and updating a phase-swapper mapping updates the Device record.
+
+Changing the type here updates the Device record only. A DPS registration and its swap/fault
+controls still live on the Phase Swappers page; remove that registration there if the device is not
+actually a phase swapper.
+
+On startup the backend performs a conservative migration:
+
+- a phase-swapper registration with no matching Device row gets one (`deviceType: "DPS"`),
+- a Device that has no type but is a registered phase swapper is marked `DPS`,
+- legacy firmware is classified as `DTMS`/`DPS` only when the version, filename, or changelog
+  contains an unambiguous marker. Anything ambiguous stays **Unspecified**.
 
 ## 3. DPS → DTMS mapping
 
@@ -86,6 +133,19 @@ The phase-swapper list should return the field so it can be displayed:
 `dtms_id` is also accepted for compatibility. Existing swappers without a mapping show an amber
 **Not mapped** badge. The Devices page cross-references the phase-swapper list so DPS rows show the
 mapped DTMS even if the device record does not duplicate the field.
+
+Every DPS card on the Phase Swappers page has an **Edit** action beside the mapping. It calls:
+
+```http
+PUT /api/iot/phase-swappers/:id
+Authorization: Bearer <adminToken>
+Content-Type: application/json
+
+{ "dtmsId": "DTMS-0001" }
+```
+
+Send `{ "dtmsId": null }` to remove the mapping. The backend rejects a mapping to a device that does
+not exist, to another DPS, or to the DPS itself.
 
 The mapping dropdown is populated from `GET /api/iot/devices`, filtered to devices whose type is
 `DTMS` (or, for older records, devices that are not already registered as DPS). A DPS cannot be
@@ -179,8 +239,9 @@ The version list should return the same field:
 The UI:
 
 - shows a **Hardware** column and filters for All / DTMS / DPS / Unspecified,
-- computes the highest version **per hardware type** and labels it **Auto-OTA target**,
-- displays the current auto-OTA target for DTMS and DPS at the top of the Firmware page,
+- computes the highest version **per hardware type and channel** and labels it **Auto-OTA target**,
+- displays the current `stable` / `beta` / `rc` target for DTMS and DPS at the top of the Firmware page,
+- marks a row as the target using the backend's `isLatest` flag (scoped by type and channel),
 - includes the type in the delete request: `DELETE /api/iot/firmware/:version?deviceType=DTMS`.
 
 ### Auto-OTA behavior
@@ -189,9 +250,9 @@ Auto-OTA is a firmware/backend responsibility. The frontend expects the backend 
 select the highest version **for the device's own type**. A DTMS must never be offered a DPS binary,
 and vice versa. Once that is true:
 
-- publishing a higher `DTMS` version makes it the DTMS auto-OTA target,
-- publishing a higher `DPS` version makes it the DPS auto-OTA target,
-- devices on an older version of their own type update automatically,
+- publishing a higher `DTMS` version makes it the DTMS auto-OTA target for that channel,
+- publishing a higher `DPS` version makes it the DPS auto-OTA target for that channel,
+- devices on an older version of their own type and channel update automatically,
 - the Firmware page reflects the targets and the OTA history includes the hardware type when the
   backend returns it.
 
@@ -199,14 +260,28 @@ Older firmware records without `deviceType` remain visible under **Unspecified**
 infer the type from `dtms`/`dps` markers in the version, filename, or changelog; ambiguous records are
 left unspecified rather than guessed.
 
+The backend now enforces this behavior:
+
+- `POST /api/iot/firmware/upload` stores `deviceType` and accepts the same version once per type.
+- Exactly one firmware per `(deviceType, channel)` is marked `isLatest`, chosen by highest semver.
+- `POST /api/iot/firmware/check` looks up the device's `deviceType` and only offers matching firmware.
+  An untyped device only sees untyped firmware.
+- Manual OTA commands (`Command.command === "ota"`) are scoped the same way.
+- Download tokens carry the firmware id and hardware type, so a device cannot download another
+  hardware family's binary.
+- OTA events record the device's hardware type when it is known.
+- Firmware download URLs use `PUBLIC_BASE_URL` when it is set, otherwise they follow the incoming
+  request protocol and host. This keeps OTA working against a local HTTP backend and behind a TLS
+  proxy.
+
 ## 6. Backend checklist
 
-- [ ] Add `deviceType: "DTMS" | "DPS"` to device records and return it from `GET /api/iot/devices` and
+- [x] Add `deviceType: "DTMS" | "DPS"` to device records and return it from `GET /api/iot/devices` and
       `GET /api/iot/active-devices`.
-- [ ] Add `POST /api/iot/devices` for optional DTMS pre-registration.
-- [ ] Add `dtmsId` to the phase-swapper model; accept it on `POST /api/iot/phase-swappers` and return
-      it in the list.
-- [ ] Add `deviceType` to firmware metadata; accept it on upload, return it in the list, and use it in
+- [x] Add `POST /api/iot/devices` for optional DTMS pre-registration.
+- [x] Add `PUT /api/iot/devices/:deviceId` to edit name, location, hardware type, and DPS mapping.
+- [x] Add `dtmsId` to the phase-swapper model; accept it on `POST` and `PUT`, and return it in the list.
+- [x] Add `deviceType` to firmware metadata; accept it on upload, return it in the list, and use it in
       the delete lookup.
-- [ ] Scope the OTA manifest/latest-version query by device type.
-- [ ] Optionally return `deviceType` in OTA event records.
+- [x] Scope the OTA manifest/latest-version query by device type.
+- [x] Return `deviceType` in OTA event records.
