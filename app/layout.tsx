@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Chetrika Rayz - Intelligent Solutions for Utilities",
-  description: "Emerging technology-driven firm focused on developing intelligent and indigenous solutions for the power and utility sector.",
+  title: "Chetrika Rayz · Automatic phase balancing for distribution networks",
+  description: "Indigenous transformer monitoring (DTMS) and dynamic phase swapping (DPS) hardware with a cloud Grid Console, for balanced, observable low-voltage feeders.",
   icons: {
     icon: "/logo.png",
   },

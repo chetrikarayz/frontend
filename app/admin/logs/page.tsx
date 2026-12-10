@@ -145,7 +145,7 @@ export default function AdminLogs() {
       {(session) => (
         <>
             {/* Device Selector Bar */}
-            <div className="bg-white border border-border rounded-xl px-4 md:px-5 py-3 shadow-sm mb-4 md:mb-6 flex flex-wrap items-center gap-3">
+            <div className="bg-surface border border-border rounded-xl px-4 md:px-5 py-3 shadow-sm mb-4 md:mb-6 flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
                 <label htmlFor="logs-device" className="text-xs font-bold text-slate-500 uppercase tracking-wider">Device</label>
                 <select
@@ -163,7 +163,7 @@ export default function AdminLogs() {
               <span className="text-xs md:text-sm text-slate-500 font-medium bg-slate-100 px-2 md:px-3 py-1.5 rounded-lg ml-auto">{total} entries</span>
             </div>
 
-            <div className="bg-white border text-sm border-border mb-4 md:mb-6 p-4 md:p-5 rounded-xl shadow-sm shadow-slate-200/50 flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-4 md:gap-6">
+            <div className="bg-surface border text-sm border-border mb-4 md:mb-6 p-4 md:p-5 rounded-xl shadow-sm shadow-slate-200/50 flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-4 md:gap-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <label htmlFor="logs-from" className="text-xs md:text-sm text-slate-500 font-bold shrink-0">From:</label>
@@ -196,7 +196,7 @@ export default function AdminLogs() {
               )}
             </div>
 
-            <div className="bg-white border border-border mb-4 md:mb-6 p-4 md:p-5 rounded-xl shadow-sm shadow-slate-200/50 flex items-center gap-3 md:gap-4 flex-wrap">
+            <div className="bg-surface border border-border mb-4 md:mb-6 p-4 md:p-5 rounded-xl shadow-sm shadow-slate-200/50 flex items-center gap-3 md:gap-4 flex-wrap">
               <div className="relative">
                 <button
                   onClick={() => setShowColPicker(!showColPicker)}
@@ -206,7 +206,7 @@ export default function AdminLogs() {
                   <Columns size={16} strokeWidth={2} /> <span className="hidden xs:inline">Toggle Columns</span>
                 </button>
                 {showColPicker && (
-                  <div className="absolute top-full left-0 mt-2 bg-white border border-border rounded-xl shadow-xl shadow-slate-200/50 z-20 p-4 w-56 md:w-64 max-h-72 md:max-h-96 overflow-y-auto">
+                  <div className="absolute top-full left-0 mt-2 bg-surface border border-border rounded-xl shadow-xl shadow-slate-200/50 z-20 p-4 w-56 md:w-64 max-h-72 md:max-h-96 overflow-y-auto">
                     <p className="text-sm font-bold text-slate-900 mb-3 pb-2 border-b border-border">Visible Columns</p>
                     <div className="space-y-1">
                       {ALL_FIELDS.map(f => (
@@ -238,12 +238,12 @@ export default function AdminLogs() {
             </div>
 
             {loading ? (
-              <div className="bg-white border border-border p-8 md:p-16 rounded-xl text-center shadow-sm flex flex-col items-center gap-4">
+              <div className="bg-surface border border-border p-8 md:p-16 rounded-xl text-center shadow-sm flex flex-col items-center gap-4">
                 <RefreshCw className="animate-spin text-primary" size={28} />
                 <p className="text-slate-500 font-medium text-sm">Fetching telemetry logs...</p>
               </div>
             ) : logs.length === 0 ? (
-              <div className="bg-white border border-border p-8 md:p-16 rounded-xl text-center shadow-sm">
+              <div className="bg-surface border border-border p-8 md:p-16 rounded-xl text-center shadow-sm">
                 <div className="w-12 h-12 md:w-16 md:h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4 border border-border">
                   <FileText size={20} className="text-slate-400" />
                 </div>
@@ -252,7 +252,7 @@ export default function AdminLogs() {
               </div>
             ) : (
               <>
-                <div className="overflow-x-auto border border-border rounded-xl bg-white shadow-sm shadow-slate-200/50 -mx-4 md:mx-0">
+                <div className="overflow-x-auto border border-border rounded-xl bg-surface shadow-sm shadow-slate-200/50 -mx-4 md:mx-0">
                   <table className="w-full text-xs md:text-sm border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b border-border">
@@ -288,14 +288,14 @@ export default function AdminLogs() {
                     <button
                       onClick={() => setPage(Math.max(0, page - 1))}
                       disabled={page === 0}
-                      className="flex items-center gap-1 md:gap-2 px-3 md:px-4 py-2 border border-border rounded-lg text-slate-700 bg-white hover:bg-slate-50 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm font-bold cursor-pointer text-xs md:text-sm flex-1 sm:flex-none justify-center"
+                      className="flex items-center gap-1 md:gap-2 px-3 md:px-4 py-2 border border-border rounded-lg text-slate-700 bg-surface hover:bg-slate-50 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm font-bold cursor-pointer text-xs md:text-sm flex-1 sm:flex-none justify-center"
                     >
                       <ChevronLeft size={16} strokeWidth={2} /> Prev
                     </button>
                     <button
                       onClick={() => setPage(Math.min(totalPages - 1, page + 1))}
                       disabled={page >= totalPages - 1}
-                      className="flex items-center gap-1 md:gap-2 px-3 md:px-4 py-2 border border-border rounded-lg text-slate-700 bg-white hover:bg-slate-50 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm font-bold cursor-pointer text-xs md:text-sm flex-1 sm:flex-none justify-center"
+                      className="flex items-center gap-1 md:gap-2 px-3 md:px-4 py-2 border border-border rounded-lg text-slate-700 bg-surface hover:bg-slate-50 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm font-bold cursor-pointer text-xs md:text-sm flex-1 sm:flex-none justify-center"
                     >
                       Next <ChevronRight size={16} strokeWidth={2} />
                     </button>

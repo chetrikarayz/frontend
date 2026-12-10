@@ -57,7 +57,7 @@ export default function DangerDialog({ action, onCancel, onVerified }: DangerDia
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="bg-white rounded-xl shadow-2xl w-full max-w-sm mx-4 p-6"
+        className="bg-surface rounded-xl shadow-2xl w-full max-w-sm mx-4 p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4 pb-3 border-b border-red-200">
