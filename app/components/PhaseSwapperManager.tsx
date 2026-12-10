@@ -1,14 +1,22 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { Shuffle, Plus, Trash2, AlertTriangle, CheckCircle, XCircle, Activity, Zap, Wifi, WifiOff, Bolt } from "lucide-react";
+import { apiJson, errorMessage, isAbortError, query, seg } from "../lib/api";
+import { usePolling, useTimeoutCleanup } from "../lib/hooks";
+import { PHASES, PHASE_COLORS, type Phase } from "../lib/devices";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+// Live readings refresh every 3 s. They were fetched every 100 ms per
+// swapper (10 requests a second per device, per open tab), and the swapper
+// list refresh tore that interval down and rebuilt it every 5 s.
+const LIVE_INTERVAL_MS = 3000;
+const LIST_INTERVAL_MS = 10000;
+const ONLINE_WINDOW_MS = 60000;
 
 interface PhaseSwapper {
   _id: string;
   name: string;
-  currentPhase: "R" | "Y" | "B" | "NONE";
+  currentPhase: Phase;
   loadType: string;
   status: "active" | "inactive" | "fault";
   lastSwappedAt: string | null;
@@ -24,28 +32,33 @@ interface LiveData {
   device_id: string;
   phases: Record<string, PhaseData>;
   neutralCurrent: number;
-  current_phase?: "R" | "Y" | "B" | "NONE";
+  current_phase?: Phase;
 }
 
-const phaseColors: Record<string, string> = {
-  R: "#dc2626", Y: "#d97706", B: "#2563eb", NONE: "#94a3b8"
-};
+const phaseColors = PHASE_COLORS;
 
-function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay }: {
+/** The hardware id the backend stores readings under (the name without "SW"). */
+const hardwareId = (name: string) => (name.startsWith("SW") ? name.slice(2) : name);
+
+function SwapperCard({ swapper, live, now, onSwap, onDelete, onClearFault, onSetDelay }: {
   swapper: PhaseSwapper;
   live?: LiveData;
-  onSwap: (id: string, phase: "R" | "Y" | "B" | "NONE") => void;
+  now: number;
+  onSwap: (id: string, phase: Phase) => void;
   onDelete: (id: string) => void;
   onClearFault: (id: string) => void;
   onSetDelay: (id: string, delay_ms: number) => void;
 }) {
   const [swapOpen, setSwapOpen] = useState(false);
-  const [targetPhase, setTargetPhase] = useState<"R" | "Y" | "B" | "NONE">(swapper.currentPhase);
+  const [targetPhase, setTargetPhase] = useState<Phase>(swapper.currentPhase);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [delayOpen, setDelayOpen] = useState(false);
   const [newDelay, setNewDelay] = useState(swapper.switchDelay ?? 3000);
 
   const activePhase = live?.current_phase ?? swapper.currentPhase;
-  const isOnline = !!live && (Date.now() - new Date(live.timestamp).getTime() < 60000);
+  // `now` comes from the parent's poll, so the online badge updates even when
+  // no new reading arrives (Date.now() during render never re-evaluated).
+  const isOnline = !!live && now - new Date(live.timestamp).getTime() < ONLINE_WINDOW_MS;
   const phaseData = live?.phases?.[activePhase];
 
   return (
@@ -88,7 +101,8 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
             <div className="flex items-center gap-1.5">
               <select
                 value={targetPhase}
-                onChange={e => setTargetPhase(e.target.value as "R" | "Y" | "B" | "NONE")}
+                onChange={e => setTargetPhase(e.target.value as Phase)}
+                aria-label={`Target phase for ${swapper.name}`}
                 className="text-xs border border-border rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-amber-200"
                 autoFocus
               >
@@ -98,8 +112,17 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
                 <option value="NONE">NONE (All OFF)</option>
               </select>
               <button
-                onClick={() => { onSwap(swapper._id, targetPhase); setSwapOpen(false); }}
-                className="text-xs font-bold bg-amber-500 text-white px-2.5 py-1.5 rounded-lg hover:bg-amber-600 transition-colors cursor-pointer"
+                onClick={() => {
+                  // This switches real contactors: the load is dropped for the
+                  // switch delay and reconnected on another phase.
+                  const what = targetPhase === "NONE" ? "turn ALL phases OFF" : `move the load to ${targetPhase}-phase`;
+                  if (window.confirm(`${swapper.name}: ${what}?\n\nThe load is disconnected for ${swapper.switchDelay ?? 3000} ms during the switch.`)) {
+                    onSwap(swapper._id, targetPhase);
+                    setSwapOpen(false);
+                  }
+                }}
+                disabled={targetPhase === activePhase}
+                className="text-xs font-bold bg-amber-500 text-white px-2.5 py-1.5 rounded-lg hover:bg-amber-600 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Confirm
               </button>
@@ -110,18 +133,35 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
                 Cancel
               </button>
             </div>
+          ) : confirmDelete ? (
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-red-600 font-medium">Delete this registration?</span>
+              <button
+                onClick={() => { onDelete(swapper._id); setConfirmDelete(false); }}
+                className="text-xs font-bold bg-red-600 text-white px-2.5 py-1.5 rounded-lg hover:bg-red-700 transition-colors cursor-pointer"
+              >
+                Delete
+              </button>
+              <button
+                onClick={() => setConfirmDelete(false)}
+                className="text-xs text-slate-500 hover:text-slate-700 px-1.5 py-1 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
           ) : (
             <>
               <button
-                onClick={() => { setSwapOpen(true); setTargetPhase(swapper.currentPhase); }}
+                onClick={() => { setSwapOpen(true); setTargetPhase(activePhase); }}
                 className="flex items-center gap-1.5 text-xs font-bold text-amber-600 hover:bg-amber-50 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
               >
                 <Shuffle size={12} /> Swap Phase
               </button>
               <button
-                onClick={() => onDelete(swapper._id)}
+                onClick={() => setConfirmDelete(true)}
                 className="text-red-400 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer"
                 title="Delete"
+                aria-label={`Delete ${swapper.name}`}
               >
                 <Trash2 size={14} />
               </button>
@@ -146,7 +186,7 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
         <div className="flex items-center gap-3 mb-4">
           <span className="text-xs font-medium text-slate-500">Active Phase:</span>
           <div className="flex gap-2">
-            {(["R", "Y", "B", "NONE"] as const).map(p => (
+            {PHASES.map(p => (
               <div
                 key={p}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-300 ${
@@ -172,9 +212,9 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
           <div className="flex items-center gap-2 mb-3">
             <Zap size={14} className="text-primary" />
             <span className="text-xs font-bold text-slate-700">Live Load Readings</span>
-            {isOnline && (
+            {isOnline && live && (
               <span className="text-[10px] text-slate-400 ml-auto">
-                Updated {new Date(live!.timestamp).toLocaleTimeString()}
+                Updated {new Date(live.timestamp).toLocaleTimeString()}
               </span>
             )}
           </div>
@@ -207,6 +247,7 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
                 <span className="text-slate-400">Delay:</span>
                 <input
                   type="number"
+                  aria-label="Switch delay in milliseconds"
                   min={500}
                   max={30000}
                   step={100}
@@ -229,9 +270,13 @@ function SwapperCard({ swapper, live, onSwap, onDelete, onClearFault, onSetDelay
                 </button>
               </span>
             ) : (
-              <span className="flex items-center gap-1 ml-auto cursor-pointer hover:text-slate-600" onClick={() => { setNewDelay(swapper.switchDelay ?? 3000); setDelayOpen(true); }}>
-                <Activity size={11} /> Switch delay: {swapper.switchDelay ?? 3000}ms
-              </span>
+              <button
+                type="button"
+                className="flex items-center gap-1 ml-auto cursor-pointer hover:text-slate-600"
+                onClick={() => { setNewDelay(swapper.switchDelay ?? 3000); setDelayOpen(true); }}
+              >
+                <Activity size={11} aria-hidden="true" /> Switch delay: {swapper.switchDelay ?? 3000}ms (edit)
+              </button>
             )}
           </div>
         )}
@@ -250,183 +295,110 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 
 export default function PhaseSwapperManager() {
+  const later = useTimeoutCleanup();
   const [swappers, setSwappers] = useState<PhaseSwapper[]>([]);
   const [liveData, setLiveData] = useState<Record<string, LiveData>>({});
+  const [now, setNow] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [swapMsg, setSwapMsg] = useState("");
   const [showRegister, setShowRegister] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newPhase, setNewPhase] = useState<"R" | "Y" | "B" | "NONE">("R");
+  const [newPhase, setNewPhase] = useState<Phase>("R");
   const [newLoadType, setNewLoadType] = useState("");
   const [registering, setRegistering] = useState(false);
 
-  const token = typeof window !== "undefined" ? localStorage.getItem("adminToken") : null;
+  const flash = (msg: string) => {
+    setSwapMsg(msg);
+    later(() => setSwapMsg(""), 4000);
+  };
 
-  const fetchSwappers = useCallback(async () => {
-    if (!token) return;
+  const fetchSwappers = async (signal?: AbortSignal) => {
     try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setSwappers(d.swappers || []);
-      }
-    } catch {
-      setError("Failed to load phase swappers");
+      const d = await apiJson<{ swappers?: PhaseSwapper[] }>("/api/iot/phase-swappers", { signal });
+      setSwappers(d.swappers || []);
+    } catch (err) {
+      if (!isAbortError(err)) setError(errorMessage(err, "Failed to load phase swappers"));
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  };
 
-  const fetchLiveData = useCallback(async (swapperName: string) => {
-    if (!token) return;
-    const hwId = swapperName.startsWith("SW") ? swapperName.slice(2) : swapperName;
-    try {
-      const res = await fetch(`${API_URL}/api/iot/latest?device_id=${encodeURIComponent(hwId)}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const d = await res.json();
-        if (d && d.phases) {
-          setLiveData(prev => ({ ...prev, [swapperName]: d }));
-        }
+  usePolling(fetchSwappers, LIST_INTERVAL_MS);
+
+  // One poll for all cards. The list of ids is part of the key, so adding or
+  // removing a swapper restarts it; a plain list refresh does not.
+  const names = swappers.map(s => s.name).join(",");
+  usePolling(async (signal) => {
+    const list = names ? names.split(",") : [];
+    const results = await Promise.all(list.map(async (name) => {
+      try {
+        const d = await apiJson<Partial<LiveData>>(`/api/iot/latest${query({ device_id: hardwareId(name) })}`, { signal });
+        return d.phases ? ([name, d as LiveData] as const) : null;
+      } catch {
+        return null;
       }
-    } catch {}
-  }, [token]);
+    }));
+    if (signal.aborted) return;
+    setLiveData(prev => {
+      const next = { ...prev };
+      for (const r of results) if (r) next[r[0]] = r[1];
+      return next;
+    });
+    setNow(Date.now());
+  }, LIVE_INTERVAL_MS, names);
 
-  useEffect(() => {
-    fetchSwappers();
-    const interval = setInterval(() => { fetchSwappers(); }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchSwappers]);
-
-  useEffect(() => {
-    if (swappers.length === 0) return;
-    const ids = swappers.map(s => s.name);
-    ids.forEach(id => fetchLiveData(id));
-    const interval = setInterval(() => { ids.forEach(id => fetchLiveData(id)); }, 100);
-    return () => clearInterval(interval);
-  }, [swappers, fetchLiveData]);
-
-  const handleSwap = async (id: string, phase: "R" | "Y" | "B" | "NONE") => {
-    if (!token) return;
+  const run = async (action: () => Promise<{ message?: string }>, fallbackOk: string, fallbackErr: string, refresh = true) => {
     setError("");
     setSwapMsg("");
     try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers/${id}/swap`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ phase })
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setSwapMsg(d.message || "Phase swapped");
-        fetchSwappers();
-        setTimeout(() => setSwapMsg(""), 4000);
-      } else {
-        const d = await res.json();
-        setError(d.error || "Swap failed");
-      }
-    } catch {
-      setError("Network error during swap");
+      const d = await action();
+      flash(d.message || fallbackOk);
+      if (refresh) fetchSwappers();
+    } catch (err) {
+      setError(errorMessage(err, fallbackErr));
     }
   };
 
-  const handleClearFault = async (id: string) => {
-    if (!token) return;
-    setError("");
-    setSwapMsg("");
-    try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers/${id}/clear-fault`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
+  const handleSwap = (id: string, phase: Phase) =>
+    run(() => apiJson(`/api/iot/phase-swappers/${seg(id)}/swap`, { method: "PUT", body: { phase } }), "Phase swapped", "Swap failed");
+
+  const handleClearFault = (id: string) =>
+    run(() => apiJson(`/api/iot/phase-swappers/${seg(id)}/clear-fault`, { method: "POST" }),
+      "Clear-fault command sent — hardware will verify", "Clear fault failed", false);
+
+  const handleSetDelay = (id: string, delay_ms: number) =>
+    run(() => apiJson(`/api/iot/phase-swappers/${seg(id)}/switch-delay`, { method: "PUT", body: { delay_ms } }),
+      "Switch delay updated", "Failed to update switch delay");
+
+  const handleDelete = async (id: string) => {
+    const swapper = swappers.find(s => s._id === id);
+    await run(() => apiJson(`/api/iot/phase-swappers/${seg(id)}`, { method: "DELETE" }), "Phase swapper deleted", "Delete failed");
+    if (swapper) {
+      setLiveData(prev => {
+        const next = { ...prev };
+        delete next[swapper.name];
+        return next;
       });
-      if (res.ok) {
-        const d = await res.json();
-        setSwapMsg(d.message || "Clear-fault command sent — hardware will verify");
-        setTimeout(() => setSwapMsg(""), 4000);
-      } else {
-        const d = await res.json();
-        setError(d.error || "Clear fault failed");
-      }
-    } catch {
-      setError("Network error clearing fault");
     }
   };
 
   const handleRegister = async () => {
-    if (!token || !newName.trim()) return;
+    if (!newName.trim()) return;
     setRegistering(true);
     setError("");
     try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers`, {
+      await apiJson("/api/iot/phase-swappers", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName.trim(), phase: newPhase, loadType: newLoadType || "Residential" })
+        body: { name: newName.trim(), phase: newPhase, loadType: newLoadType || "Residential" },
       });
-      if (res.ok) {
-        setShowRegister(false);
-        setNewName(""); setNewPhase("R"); setNewLoadType("");
-        fetchSwappers();
-      } else {
-        const d = await res.json();
-        setError(d.error || "Registration failed");
-      }
-    } catch {
-      setError("Network error during registration");
+      setShowRegister(false);
+      setNewName(""); setNewPhase("R"); setNewLoadType("");
+      fetchSwappers();
+    } catch (err) {
+      setError(errorMessage(err, "Registration failed"));
     } finally {
       setRegistering(false);
-    }
-  };
-
-  const handleSetDelay = async (id: string, delay_ms: number) => {
-    if (!token) return;
-    setError("");
-    setSwapMsg("");
-    try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers/${id}/switch-delay`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ delay_ms })
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setSwapMsg(d.message || "Switch delay updated");
-        fetchSwappers();
-        setTimeout(() => setSwapMsg(""), 4000);
-      } else {
-        const d = await res.json();
-        setError(d.error || "Failed to update switch delay");
-      }
-    } catch {
-      setError("Network error updating switch delay");
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!token) return;
-    setError("");
-    try {
-      const res = await fetch(`${API_URL}/api/iot/phase-swappers/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        fetchSwappers();
-        setLiveData(prev => {
-          const next = { ...prev };
-          const swapper = swappers.find(s => s._id === id);
-          if (swapper) delete next[swapper.name];
-          return next;
-        });
-      } else {
-        const d = await res.json();
-        setError(d.error || "Delete failed");
-      }
-    } catch {
-      setError("Delete failed");
     }
   };
 
@@ -445,6 +417,7 @@ export default function PhaseSwapperManager() {
           key={s._id}
           swapper={s}
           live={liveData[s.name]}
+          now={now}
           onSwap={handleSwap}
           onDelete={handleDelete}
           onClearFault={handleClearFault}
@@ -459,13 +432,13 @@ export default function PhaseSwapperManager() {
       )}
 
       {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-center gap-2">
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-center gap-2">
           <AlertTriangle size={14} /> {error}
         </div>
       )}
 
       {swapMsg && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-xs text-green-700 flex items-center gap-2">
+        <div role="status" className="p-3 bg-green-50 border border-green-200 rounded-lg text-xs text-green-700 flex items-center gap-2">
           <CheckCircle size={14} /> {swapMsg}
         </div>
       )}
@@ -483,20 +456,22 @@ export default function PhaseSwapperManager() {
         <div className="bg-white border border-border rounded-xl shadow-sm p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Device Name / ID</label>
+              <label htmlFor="swapper-name" className="text-xs font-medium text-slate-600 block mb-1">Device Name / ID</label>
               <input
+                id="swapper-name"
                 value={newName}
                 onChange={e => setNewName(e.target.value)}
                 placeholder="e.g. SWA1B2C3D4E5"
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               />
-              <p className="text-[10px] text-slate-400 mt-1">Must match the device ID from hardware</p>
+              <p className="text-[10px] text-slate-400 mt-1">The 12-character hardware ID printed at boot, optionally prefixed with SW</p>
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Initial Phase</label>
+              <label htmlFor="swapper-phase" className="text-xs font-medium text-slate-600 block mb-1">Initial Phase</label>
               <select
+                id="swapper-phase"
                 value={newPhase}
-                onChange={e => setNewPhase(e.target.value as "R" | "Y" | "B" | "NONE")}
+                onChange={e => setNewPhase(e.target.value as Phase)}
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               >
                 <option value="R">R-Phase</option>
@@ -506,8 +481,9 @@ export default function PhaseSwapperManager() {
               </select>
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Load Type</label>
+              <label htmlFor="swapper-load" className="text-xs font-medium text-slate-600 block mb-1">Load Type</label>
               <input
+                id="swapper-load"
                 value={newLoadType}
                 onChange={e => setNewLoadType(e.target.value)}
                 placeholder="e.g. Residential"

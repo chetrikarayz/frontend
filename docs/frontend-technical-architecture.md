@@ -1,6 +1,6 @@
 # Frontend Technical Architecture
 
-This document describes the actual frontend implementation for the Chetrika Rayz project under [website/frontend](../website/frontend). It documents the app structure, routing model, admin dashboard flows, telemetry visualization, authentication, and integration with the backend API.
+This document describes the actual frontend implementation for the Chetrika Rayz project in this repository. It documents the app structure, routing model, admin dashboard flows, telemetry visualization, authentication, and integration with the backend API.
 
 ---
 
@@ -12,7 +12,7 @@ The frontend is a Next.js application used to:
 - provide secure admin access to monitoring tools
 - visualize live electrical telemetry from DTMS devices
 - manage devices and firmware releases
-- control phase swappers and relay states
+- control phase swappers
 - show logs, device health, and operational history
 
 The frontend is built around a secure admin portal plus a public landing experience.
@@ -33,20 +33,20 @@ The app uses:
 
 Core entry points:
 
-- [website/frontend/app/page.tsx](../website/frontend/app/page.tsx): public landing page
-- [website/frontend/app/admin/login/page.tsx](../website/frontend/app/admin/login/page.tsx): admin login screen
-- [website/frontend/app/admin/dashboard/page.tsx](../website/frontend/app/admin/dashboard/page.tsx): central dashboard
-- [website/frontend/app/admin/devices/page.tsx](../website/frontend/app/admin/devices/page.tsx): device management page
-- [website/frontend/app/admin/firmware/page.tsx](../website/frontend/app/admin/firmware/page.tsx): firmware release page
-- [website/frontend/app/admin/phase-swappers/page.tsx](../website/frontend/app/admin/phase-swappers/page.tsx): phase swapper management page
-- [website/frontend/app/admin/logs/page.tsx](../website/frontend/app/admin/logs/page.tsx): telemetry logs viewer
+- [app/page.tsx](../app/page.tsx): public landing page
+- [app/admin/login/page.tsx](../app/admin/login/page.tsx): admin login screen
+- [app/admin/dashboard/page.tsx](../app/admin/dashboard/page.tsx): central dashboard
+- [app/admin/devices/page.tsx](../app/admin/devices/page.tsx): device management page
+- [app/admin/firmware/page.tsx](../app/admin/firmware/page.tsx): firmware release page
+- [app/admin/phase-swappers/page.tsx](../app/admin/phase-swappers/page.tsx): phase swapper management page
+- [app/admin/logs/page.tsx](../app/admin/logs/page.tsx): telemetry logs viewer
 
 ---
 
 ## 3. App structure
 
 ```text
-website/frontend/
+frontend/
 ├── app/
 │   ├── admin/
 │   │   ├── dashboard/page.tsx
@@ -86,7 +86,7 @@ This structure separates:
 
 ### Landing page
 
-The public home page at [website/frontend/app/page.tsx](../website/frontend/app/page.tsx) is a marketing-style landing page for the Chetrika Rayz product line.
+The public home page at [app/page.tsx](../app/page.tsx) is a marketing-style landing page for the Chetrika Rayz product line.
 
 It includes:
 
@@ -96,11 +96,11 @@ It includes:
 - technology visualization blocks
 - CTA sections for query/contact flow
 
-The landing page also reuses motion-based animations and static sections to build a polished product presentation.
+The landing page is a server component made of static sections.
 
 ### Services layout
 
-The reusable service section is implemented in [website/frontend/app/components/Services.tsx](../website/frontend/app/components/Services.tsx). It presents the company marketing categories, such as:
+[app/components/Services.tsx](../app/components/Services.tsx) is currently not used by any page. The solutions listed on the home page come from the `solutions` array in `app/page.tsx`, such as:
 
 - automated phase swapping
 - DTMS telemetry
@@ -116,40 +116,34 @@ This is a content component rather than a data-driven API component; it is stati
 
 ### Login screen
 
-The admin login page is implemented in [website/frontend/app/admin/login/page.tsx](../website/frontend/app/admin/login/page.tsx).
+The admin login page is implemented in [app/admin/login/page.tsx](../app/admin/login/page.tsx).
 
 Responsibilities:
 
 - collects username and password
 - calls `POST /api/auth/login` on the backend
-- stores JWT in `localStorage`
-- stores role in `localStorage`
+- stores the JWT with `saveSession()` from [app/lib/api.ts](../app/lib/api.ts) (in `localStorage`)
 - redirects to `/admin/dashboard` on success
 
-Token usage:
-
-```ts
-localStorage.setItem("adminToken", data.token);
-localStorage.setItem("adminRole", data.role);
-```
-
-This means the app treats JWT as the client-side authentication state for protected admin pages.
+The role and expiry shown in the UI are decoded from the token (`useSession()` in
+[app/lib/hooks.ts](../app/lib/hooks.ts)). There is no separate, editable role value.
 
 ### Route protection
 
-Admin pages perform a local guard check on mount:
+Every admin page renders inside [AdminShell](../app/components/AdminShell.tsx), which:
 
-- read `adminToken`
-- if missing, redirect to `/admin/login`
-- otherwise continue rendering the dashboard page
+- renders page content only when an unexpired token is present
+- otherwise redirects to `/admin/login`
 
-This pattern is repeated in multiple admin screens, including:
+All API calls go through `apiFetch`/`apiJson`. A `401` from the backend clears the session and
+redirects to the login page. This protection is client-side only; the backend enforces
+authentication and roles on every request.
 
-- dashboard
-- devices
-- firmware
-- logs
-- phase swappers
+### Danger zone
+
+Mock data, energy reset and data wipe open [DangerDialog](../app/components/DangerDialog.tsx).
+It sends the password to `POST /api/auth/verify-danger` and passes the returned 5-minute token
+to the action in the `X-Danger-Token` header.
 
 ---
 
@@ -165,10 +159,10 @@ The admin pages share a common shell pattern:
 
 Examples:
 
-- [website/frontend/app/admin/dashboard/page.tsx](../website/frontend/app/admin/dashboard/page.tsx)
-- [website/frontend/app/admin/devices/page.tsx](../website/frontend/app/admin/devices/page.tsx)
-- [website/frontend/app/admin/firmware/page.tsx](../website/frontend/app/admin/firmware/page.tsx)
-- [website/frontend/app/admin/phase-swappers/page.tsx](../website/frontend/app/admin/phase-swappers/page.tsx)
+- [app/admin/dashboard/page.tsx](../app/admin/dashboard/page.tsx)
+- [app/admin/devices/page.tsx](../app/admin/devices/page.tsx)
+- [app/admin/firmware/page.tsx](../app/admin/firmware/page.tsx)
+- [app/admin/phase-swappers/page.tsx](../app/admin/phase-swappers/page.tsx)
 
 The nav structure is consistent across pages:
 
@@ -184,7 +178,7 @@ This keeps the admin experience consistent and easier to navigate for operations
 
 ## 7. Dashboard architecture
 
-The main dashboard is implemented in [website/frontend/app/admin/dashboard/page.tsx](../website/frontend/app/admin/dashboard/page.tsx).
+The main dashboard is implemented in [app/admin/dashboard/page.tsx](../app/admin/dashboard/page.tsx).
 
 ### Responsibilities
 
@@ -228,7 +222,7 @@ This gives operators a quick overview of:
 
 ## 8. Device management UI
 
-The device management experience is implemented in [website/frontend/app/components/DeviceManager.tsx](../website/frontend/app/components/DeviceManager.tsx).
+The device management experience is implemented in [app/components/DeviceManager.tsx](../app/components/DeviceManager.tsx).
 
 ### Scope
 
@@ -263,7 +257,7 @@ This is an operational control screen rather than a pure read-only dashboard.
 
 ## 9. Firmware management UI
 
-The firmware management screen is implemented in [website/frontend/app/components/FirmwareManager.tsx](../website/frontend/app/components/FirmwareManager.tsx).
+The firmware management screen is implemented in [app/components/FirmwareManager.tsx](../app/components/FirmwareManager.tsx).
 
 ### Responsibilities
 
@@ -288,7 +282,7 @@ It uses Base64 conversion to send a binary file payload to the server as part of
 
 ## 10. Phase swapper management UI
 
-The phase swapper experience is implemented in [website/frontend/app/components/PhaseSwapperManager.tsx](../website/frontend/app/components/PhaseSwapperManager.tsx).
+The phase swapper experience is implemented in [app/components/PhaseSwapperManager.tsx](../app/components/PhaseSwapperManager.tsx).
 
 ### Responsibilities
 
@@ -311,19 +305,18 @@ This component calls the phase swapper routes:
 - `POST /api/iot/phase-swappers/:id/clear-fault`
 - `DELETE /api/iot/phase-swappers/:id`
 
-The UI shows an operator-friendly phase LED/status treatment: `R`, `Y`, `B`, and `NONE`, with color-coded status indicators.<n>
+The UI shows an operator-friendly phase LED/status treatment: `R`, `Y`, `B`, and `NONE`, with color-coded status indicators.
 
 ---
 
 ## 11. Logs and telemetry viewing
 
-The logs page is in the admin area under [website/frontend/app/admin/logs/page.tsx](../website/frontend/app/admin/logs/page.tsx). It provides access to historical analytics and log tables.
+The logs page is in the admin area under [app/admin/logs/page.tsx](../app/admin/logs/page.tsx). It provides access to historical analytics and log tables.
 
 The application fetches data through backend routes such as:
 
 - `GET /api/iot/history`
 - `GET /api/iot/logs`
-- `GET /api/iot/stats`
 - `GET /api/iot/export-csv`
 
 The design supports:
@@ -337,7 +330,7 @@ The design supports:
 
 ## 12. Public phase swapper page
 
-The page at [website/frontend/app/phase-swapper/page.tsx](../website/frontend/app/phase-swapper/page.tsx) is a dedicated product-focused phase-swapping showcase page.
+The page at [app/phase-swapper/page.tsx](../app/phase-swapper/page.tsx) is a dedicated product-focused phase-swapping showcase page.
 
 It uses:
 
@@ -388,7 +381,7 @@ The frontend styling is built with utility-first classes and shared design token
 - rounded cards and subtle shadows
 - compact dashboard-style layout
 
-The app also uses a common design language for admin pages, which makes it easier to maintain and scale.
+All admin pages share one shell component (`AdminShell`), so navigation and the header are defined once. Polling uses `usePolling` (no overlapping requests, aborted on unmount): latest reading 1.5 s, phase-swapper live data 3 s, logs 5 s, device list 10 s.
 
 ---
 
@@ -398,7 +391,7 @@ The frontend does not store sensitive secrets beyond the JWT token and role. It 
 
 Notable implementation points:
 
-- protected admin pages check token presence before rendering
+- protected admin pages render only with an unexpired token (client-side check; the backend enforces access)
 - admin endpoints require JWT on the backend
 - device endpoints require the shared device API key
 - superadmin-only actions are gated in the backend and sometimes also presented conditionally in the UI
