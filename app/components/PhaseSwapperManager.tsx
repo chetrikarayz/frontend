@@ -21,7 +21,10 @@ interface PhaseSwapper {
   status: "active" | "inactive" | "fault";
   lastSwappedAt: string | null;
   switchDelay?: number;
+  dtmsId?: string | null;
 }
+
+interface DtmsOption { deviceId: string; name?: string }
 
 interface PhaseData {
   voltage: number; current: number; power: number; energy: number; frequency: number; pf: number;
@@ -40,10 +43,12 @@ const phaseColors = PHASE_COLORS;
 /** The hardware id the backend stores readings under (the name without "SW"). */
 const hardwareId = (name: string) => (name.startsWith("SW") ? name.slice(2) : name);
 
-function SwapperCard({ swapper, live, now, onSwap, onDelete, onClearFault, onSetDelay }: {
+function SwapperCard({ swapper, live, now, dtmsList, onMap, onSwap, onDelete, onClearFault, onSetDelay }: {
   swapper: PhaseSwapper;
   live?: LiveData;
   now: number;
+  dtmsList: DtmsOption[];
+  onMap: (id: string, dtmsId: string | null) => void;
   onSwap: (id: string, phase: Phase) => void;
   onDelete: (id: string) => void;
   onClearFault: (id: string) => void;
@@ -78,6 +83,19 @@ function SwapperCard({ swapper, live, now, onSwap, onDelete, onClearFault, onSet
               </span>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <label className="inline-flex items-center gap-1">
+                <span>Transformer</span>
+                <select
+                  value={swapper.dtmsId || ""}
+                  onChange={e => onMap(swapper._id, e.target.value || null)}
+                  aria-label={`Transformer (DTMS) for ${swapper.name}`}
+                  className={`font-mono text-[11px] rounded px-1 py-0.5 ring-1 ring-inset outline-none ${swapper.dtmsId ? "ring-slate-300" : "ring-amber-300 text-amber-600"}`}
+                >
+                  <option value="">not mapped</option>
+                  {dtmsList.map(d => <option key={d.deviceId} value={d.deviceId}>{d.name ? `${d.name} (${d.deviceId})` : d.deviceId}</option>)}
+                </select>
+              </label>
+              <span>·</span>
               <span>{swapper.loadType}</span>
               <span>·</span>
               <span className="inline-flex items-center gap-1">
@@ -306,7 +324,9 @@ export default function PhaseSwapperManager() {
   const [newName, setNewName] = useState("");
   const [newPhase, setNewPhase] = useState<Phase>("R");
   const [newLoadType, setNewLoadType] = useState("");
+  const [newDtms, setNewDtms] = useState("");
   const [registering, setRegistering] = useState(false);
+  const [dtmsList, setDtmsList] = useState<DtmsOption[]>([]);
 
   const flash = (msg: string) => {
     setSwapMsg(msg);
@@ -325,6 +345,17 @@ export default function PhaseSwapperManager() {
   };
 
   usePolling(fetchSwappers, LIST_INTERVAL_MS);
+
+  usePolling(async (signal) => {
+    const d = await apiJson<{ devices?: { deviceId: string; name?: string; deviceType?: string | null }[] }>("/api/iot/devices", { signal });
+    setDtmsList((d.devices || []).filter(x => x.deviceType === "DTMS").map(x => ({ deviceId: x.deviceId, name: x.name })));
+  }, 60000);
+
+  // The load-balancing page can only use swappers that are mapped to the
+  // transformer (DTMS) feeding them.
+  const handleMap = (id: string, dtmsId: string | null) =>
+    run(() => apiJson(`/api/iot/phase-swappers/${seg(id)}`, { method: "PUT", body: { dtmsId } }),
+      dtmsId ? `Mapped to transformer ${dtmsId}` : "Transformer mapping removed", "Mapping failed");
 
   // One poll for all cards. The list of ids is part of the key, so adding or
   // removing a swapper restarts it; a plain list refresh does not.
@@ -390,10 +421,10 @@ export default function PhaseSwapperManager() {
     try {
       await apiJson("/api/iot/phase-swappers", {
         method: "POST",
-        body: { name: newName.trim(), phase: newPhase, loadType: newLoadType || "Residential" },
+        body: { name: newName.trim(), phase: newPhase, loadType: newLoadType || "Residential", ...(newDtms ? { dtmsId: newDtms } : {}) },
       });
       setShowRegister(false);
-      setNewName(""); setNewPhase("R"); setNewLoadType("");
+      setNewName(""); setNewPhase("R"); setNewLoadType(""); setNewDtms("");
       fetchSwappers();
     } catch (err) {
       setError(errorMessage(err, "Registration failed"));
@@ -418,6 +449,8 @@ export default function PhaseSwapperManager() {
           swapper={s}
           live={liveData[s.name]}
           now={now}
+          dtmsList={dtmsList}
+          onMap={handleMap}
           onSwap={handleSwap}
           onDelete={handleDelete}
           onClearFault={handleClearFault}
@@ -454,7 +487,7 @@ export default function PhaseSwapperManager() {
 
       {showRegister && (
         <div className="bg-surface border border-border rounded-xl shadow-sm p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label htmlFor="swapper-name" className="text-xs font-medium text-slate-600 block mb-1">Device Name / ID</label>
               <input
@@ -489,6 +522,19 @@ export default function PhaseSwapperManager() {
                 placeholder="e.g. Residential"
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               />
+            </div>
+            <div>
+              <label htmlFor="swapper-dtms" className="text-xs font-medium text-slate-600 block mb-1">Transformer (DTMS)</label>
+              <select
+                id="swapper-dtms"
+                value={newDtms}
+                onChange={e => setNewDtms(e.target.value)}
+                className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">Not mapped</option>
+                {dtmsList.map(d => <option key={d.deviceId} value={d.deviceId}>{d.name ? `${d.name} (${d.deviceId})` : d.deviceId}</option>)}
+              </select>
+              <p className="text-[10px] text-slate-400 mt-1">Needed for load-balancing suggestions</p>
             </div>
           </div>
           <div className="flex justify-end gap-2">
