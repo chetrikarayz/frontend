@@ -22,6 +22,8 @@ interface LatestData {
   timestamp: string;
   phases: { R: PhaseData; Y: PhaseData; B: PhaseData };
   neutralCurrent: number;
+  /** true when the neutral meter sent nothing and the backend calculated the value. */
+  neutralEstimated?: boolean;
 }
 
 interface HistoryEntry {
@@ -83,22 +85,32 @@ function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseDat
   );
 }
 
-function NeutralCard({ current }: { current: number }) {
+// Judged against the average phase current: the old fixed 0.5 A / 1.5 A
+// limits flagged every real transformer (tens of amps) as badly unbalanced.
+function NeutralCard({ current, estimated, avgPhaseA }: { current: number; estimated: boolean; avgPhaseA: number }) {
+  const ratio = avgPhaseA > 0.5 ? current / avgPhaseA : 0;
   return (
     <div className="bg-surface border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in flex flex-col">
       <div className="flex items-center gap-3 mb-4 pb-3 border-b border-border">
         <div className="w-8 h-8 flex items-center justify-center text-xs font-bold bg-slate-300 text-slate-900 rounded-md" aria-hidden="true">N</div>
         <h2 className="font-bold text-sm text-slate-900">Neutral Current</h2>
+        {estimated && (
+          <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200"
+            title="The neutral meter (PZEM 0x04) is not answering. This value is calculated from the three phase currents and is usually lower than the real neutral.">
+            Estimated
+          </span>
+        )}
       </div>
       <div className="flex items-baseline justify-center gap-2 py-4 flex-1">
         <span className="text-5xl font-bold font-mono tracking-tight text-slate-900">{current.toFixed(3)}</span>
         <span className="text-sm font-medium text-slate-500">A</span>
       </div>
       <div className="text-center text-xs font-medium px-3 py-1.5 rounded-md bg-slate-50 text-slate-600">
-        {current < 0.5 ? "Loads are well balanced" :
-         current < 1.5 ? "Moderate imbalance detected" :
+        {ratio < 0.1 ? "Loads are well balanced" :
+         ratio < 0.25 ? "Moderate imbalance" :
          "Significant imbalance — check distribution"}
       </div>
+      {estimated && <p className="mt-2 text-center text-[11px] text-slate-400">Neutral meter offline · calculated from R, Y, B</p>}
     </div>
   );
 }
@@ -434,7 +446,11 @@ export default function AdminDashboard() {
                 <PhaseCard label="R-Phase" data={latest.phases.R} color={PHASE_COLORS.R} icon="R" />
                 <PhaseCard label="Y-Phase" data={latest.phases.Y} color={PHASE_COLORS.Y} icon="Y" />
                 <PhaseCard label="B-Phase" data={latest.phases.B} color={PHASE_COLORS.B} icon="B" />
-                <NeutralCard current={latest.neutralCurrent} />
+                <NeutralCard
+                  current={latest.neutralCurrent}
+                  estimated={latest.neutralEstimated === true}
+                  avgPhaseA={(latest.phases.R.current + latest.phases.Y.current + latest.phases.B.current) / 3}
+                />
               </div>
 
               {history.length > 1 && (

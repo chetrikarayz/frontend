@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, LayoutDashboard, FileText, Shuffle, Cpu, Monitor, Menu, X, CalendarClock, FlaskConical, Scale, type LucideIcon } from "lucide-react";
+import { LogOut, LayoutDashboard, FileText, Shuffle, Cpu, Monitor, Menu, X, CalendarClock, FlaskConical, Scale, FileBarChart, type LucideIcon } from "lucide-react";
 import { clearSession, type Session } from "../lib/api";
 import { useSession } from "../lib/hooks";
 import { LogoMark, Wordmark } from "./Logo";
@@ -14,6 +14,7 @@ const NAV: { section: string; items: { href: string; label: string; icon: Lucide
     items: [
       { href: "/admin/dashboard", label: "Grid Dashboard", icon: LayoutDashboard },
       { href: "/admin/logs", label: "Telemetry Logs", icon: FileText },
+      { href: "/admin/report", label: "Trial Report", icon: FileBarChart },
     ],
   },
   {

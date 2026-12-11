@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Scale, ArrowRight, CheckCircle2, AlertTriangle, Clock, Info, Shuffle, Link2 } from "lucide-react";
+import { Scale, ArrowRight, CheckCircle2, AlertTriangle, Clock, Info, Shuffle, Link2, Pencil } from "lucide-react";
 import { apiJson, errorMessage, isAbortError, seg } from "../lib/api";
 import { usePolling, useTimeoutCleanup } from "../lib/hooks";
 import { PHASE_COLORS, type Phase } from "../lib/devices";
+import GridAlerts from "./GridAlerts";
 
 type P3 = "R" | "Y" | "B";
 
@@ -36,6 +37,7 @@ interface Transformer {
   dtmsId: string;
   name: string;
   location: string;
+  ratedKva?: number | null;
   status: "suggest" | "balanced" | "settling" | "light_load" | "no_data" | "no_swappers" | "no_move";
   message?: string;
   samples?: number;
@@ -43,15 +45,27 @@ interface Transformer {
   phases?: Record<P3, number>;
   voltages?: Record<P3, number>;
   imbalancePct?: number;
+  spreadA?: number;
   neutralMeasuredA?: number | null;
   neutralEstimateA?: number;
+  /** When not "ok" the neutral shown is the estimate. */
+  neutralSensor?: "ok" | "missing" | "reads_zero";
+  loading?: Loading | null;
   swappers: Member[];
   suggestions?: Suggestion[];
 }
 
+type LoadLevel = "normal" | "warning" | "critical";
+
+interface Loading {
+  ratedKva: number;
+  ratedA: number;
+  phases: Record<P3, { pct: number; level: LoadLevel }>;
+}
+
 interface BalanceResponse {
   generatedAt: string;
-  settings: { windowMin: number; triggerImbalancePct: number; minGainA: number; maxMoves: number; minVoltage: number };
+  settings: { windowMin: number; triggerImbalancePct: number; triggerSpreadA?: number; minGainA: number; maxMoves: number; minVoltage: number };
   assumptions: string;
   transformers: Transformer[];
   unmapped: { swapperId: string; name: string; phase: Phase; dtmsId: string | null }[];
@@ -70,7 +84,13 @@ const STATUS: Record<Transformer["status"], { label: string; cls: string }> = {
 };
 
 /** Three horizontal bars, optionally with a ghost marker for the "after" value. */
-function PhaseBars({ values, after, voltages }: { values: number[]; after?: number[]; voltages?: Record<P3, number> }) {
+const LEVEL_CLS: Record<LoadLevel, string> = {
+  normal: "text-slate-400",
+  warning: "text-amber-600 font-semibold",
+  critical: "text-red-600 font-semibold",
+};
+
+function PhaseBars({ values, after, voltages, loading }: { values: number[]; after?: number[]; voltages?: Record<P3, number>; loading?: Loading | null }) {
   const max = Math.max(1, ...values, ...(after || []));
   return (
     <div className="space-y-2.5">
@@ -90,6 +110,11 @@ function PhaseBars({ values, after, voltages }: { values: number[]; after?: numb
             </span>
           )}
           {voltages && <span className="w-14 text-right font-mono text-[11px] text-slate-400">{voltages[p].toFixed(0)} V</span>}
+          {loading && (
+            <span className={`w-14 text-right font-mono text-[11px] ${LEVEL_CLS[loading.phases[p].level]}`} title={`${loading.phases[p].pct.toFixed(1)} % of ${loading.ratedA} A rated`}>
+              {loading.phases[p].pct.toFixed(0)}%
+            </span>
+          )}
         </div>
       ))}
     </div>
@@ -103,15 +128,68 @@ function PhaseTag({ p }: { p: Phase }) {
   );
 }
 
-function TransformerCard({ t, onApply, busy }: { t: Transformer; onApply: (s: Suggestion) => void; busy: string | null }) {
+function RatingEditor({ dtmsId, ratedKva, onSaved }: { dtmsId: string; ratedKva: number | null; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const kva = value.trim() === "" ? null : Number(value);
+    if (kva !== null && (!Number.isFinite(kva) || kva < 1 || kva > 5000)) { setErr("1-5000 kVA"); return; }
+    setSaving(true);
+    try {
+      await apiJson(`/api/iot/devices/${seg(dtmsId)}`, { method: "PATCH", body: { ratedKva: kva } });
+      setEditing(false);
+      setErr("");
+      onSaved();
+    } catch (e) {
+      setErr(errorMessage(e, "Save failed"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <button
+        onClick={() => { setValue(ratedKva ? String(ratedKva) : ""); setEditing(true); }}
+        className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full ring-1 ring-inset cursor-pointer transition-colors ${ratedKva ? "text-slate-600 ring-slate-200 hover:bg-slate-100" : "text-amber-600 ring-amber-200 bg-amber-50 hover:bg-amber-100"}`}
+        title="Transformer nameplate rating, used for loading % and overload alerts"
+      >
+        <Pencil size={11} aria-hidden="true" /> {ratedKva ? `${ratedKva} kVA` : "Set kVA rating"}
+      </button>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px]">
+      <input
+        autoFocus
+        value={value}
+        onChange={e => setValue(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter") save(); if (e.key === "Escape") setEditing(false); }}
+        inputMode="decimal"
+        aria-label={`kVA rating of ${dtmsId}`}
+        placeholder="kVA"
+        className="w-16 font-mono rounded-md px-2 py-1 ring-1 ring-inset ring-slate-300 outline-none focus:ring-primary"
+      />
+      <button onClick={save} disabled={saving} className="font-semibold text-primary cursor-pointer disabled:opacity-40">{saving ? "Saving…" : "Save"}</button>
+      <button onClick={() => setEditing(false)} className="text-slate-400 cursor-pointer">Cancel</button>
+      {err && <span className="text-red-500">{err}</span>}
+    </span>
+  );
+}
+
+function TransformerCard({ t, onApply, busy, onChanged }: { t: Transformer; onApply: (s: Suggestion) => void; busy: string | null; onChanged: () => void }) {
   const st = STATUS[t.status];
   const values = t.phases ? P.map(p => t.phases![p]) : null;
   const first = t.suggestions?.[0];
   const final = t.suggestions?.length ? t.suggestions[t.suggestions.length - 1] : undefined;
-  // A neutral meter reading ~0 A while the phases are clearly unbalanced is
-  // a missing or unwired meter, not a real value; show the estimate then.
-  const neutralMeasured = t.neutralMeasuredA != null && !(t.neutralMeasuredA < 0.05 && (t.neutralEstimateA ?? 0) > 1);
+  // The backend judges the neutral meter: no value, or ~0 A while the phases
+  // are clearly unbalanced, means the meter or its CT is not working.
+  const neutralMeasured = t.neutralSensor === "ok" && t.neutralMeasuredA != null;
   const neutral = neutralMeasured ? t.neutralMeasuredA! : (t.neutralEstimateA ?? 0);
+  const neutralNote = neutralMeasured ? "measured" : t.neutralSensor === "reads_zero" ? "estimated · meter reads 0 A" : "estimated · meter offline";
 
   return (
     <section className="glass rounded-2xl overflow-hidden" aria-label={`Transformer ${t.dtmsId}`}>
@@ -123,7 +201,9 @@ function TransformerCard({ t, onApply, busy }: { t: Transformer; onApply: (s: Su
           <h2 className="font-semibold text-slate-900 text-sm">{t.name || "Transformer"} <span className="font-mono text-slate-400 font-normal">{t.dtmsId}</span></h2>
           {t.location && <p className="text-[11px] text-slate-400">{t.location}</p>}
         </div>
-        <span className={`ml-auto text-[11px] font-semibold px-2.5 py-1 rounded-full ring-1 ring-inset ${st.cls}`}>{st.label}</span>
+        <span className="ml-auto" />
+        <RatingEditor dtmsId={t.dtmsId} ratedKva={t.ratedKva ?? t.loading?.ratedKva ?? null} onSaved={onChanged} />
+        <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ring-1 ring-inset ${st.cls}`}>{st.label}</span>
       </header>
 
       <div className="p-5 grid lg:grid-cols-[1.1fr_1fr] gap-6">
@@ -139,7 +219,7 @@ function TransformerCard({ t, onApply, busy }: { t: Transformer; onApply: (s: Su
                 <div className="rounded-xl bg-slate-50 ring-1 ring-inset ring-slate-200 p-3">
                   <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">Neutral</p>
                   <p className="font-mono text-xl font-semibold text-slate-900 mt-1">{neutral.toFixed(1)} A</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">{neutralMeasured ? "measured" : "estimated"}{final ? <span className="text-green-500"> · after ~<span className="font-mono">{final.neutralAfterA.toFixed(1)}</span> A</span> : null}</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">{neutralNote}{final ? <span className="text-green-500"> · after ~<span className="font-mono">{final.neutralAfterA.toFixed(1)}</span> A</span> : null}</p>
                 </div>
                 <div className="rounded-xl bg-slate-50 ring-1 ring-inset ring-slate-200 p-3">
                   <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">Average of</p>
@@ -147,7 +227,8 @@ function TransformerCard({ t, onApply, busy }: { t: Transformer; onApply: (s: Su
                   <p className="text-[11px] text-slate-400 mt-0.5">{t.samples} readings</p>
                 </div>
               </div>
-              <PhaseBars values={values} after={final?.after} voltages={t.voltages} />
+              <PhaseBars values={values} after={final?.after} voltages={t.voltages} loading={t.loading} />
+              {t.loading && <p className="text-[11px] text-slate-400">Right column: phase loading as % of {t.loading.ratedA} A rated ({t.loading.ratedKva} kVA).</p>}
               {final && <p className="text-[11px] text-slate-400">Markers show the expected currents after the suggested swap{t.suggestions!.length > 1 ? "s" : ""}.</p>}
             </>
           ) : (
@@ -275,10 +356,13 @@ export default function BalanceManager() {
       <p className="text-xs text-slate-500 leading-relaxed max-w-3xl">
         For each transformer the console averages the DTMS phase currents and each swapper&apos;s load over the last{" "}
         {data?.settings.windowMin ?? 10} minutes, and suggests the swaps that bring R, Y and B closest together. Suggestions appear
-        when imbalance is above {data?.settings.triggerImbalancePct ?? 10} %. Swappers that are offline, faulted, switched off or
+        when imbalance is at least {data?.settings.triggerImbalancePct ?? 20} % and the heaviest and lightest phases differ by at
+        least {data?.settings.triggerSpreadA ?? 15} A. Swappers that are offline, faulted, switched off or
         managed by a schedule are not moved, and load is never moved onto a phase below {data?.settings.minVoltage ?? 200} V.
         Nothing switches until you press Apply.
       </p>
+
+      <GridAlerts />
 
       {error && <div role="alert" className="p-3 rounded-lg text-xs bg-red-50 ring-1 ring-inset ring-red-200 text-red-600">{error}</div>}
       {msg && <div role="status" className="p-3 rounded-lg text-xs bg-green-50 ring-1 ring-inset ring-green-200 text-green-700">{msg}</div>}
@@ -290,7 +374,7 @@ export default function BalanceManager() {
           No DTMS registered yet. A transformer appears here once its DTMS is registered and typed as DTMS on the Devices page.
         </div>
       ) : (
-        data.transformers.map(t => <TransformerCard key={t.dtmsId} t={t} onApply={apply} busy={busy} />)
+        data.transformers.map(t => <TransformerCard key={t.dtmsId} t={t} onApply={apply} busy={busy} onChanged={() => load()} />)
       )}
 
       {data && data.unmapped.length > 0 && (
