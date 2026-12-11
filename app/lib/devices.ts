@@ -4,10 +4,10 @@ export type Phase = "R" | "Y" | "B" | "NONE";
 export const PHASES: Phase[] = ["R", "Y", "B", "NONE"];
 
 export const PHASE_COLORS: Record<Phase, string> = {
-  R: "#dc2626",
-  Y: "#d97706",
-  B: "#2563eb",
-  NONE: "#94a3b8",
+  R: "#ef4444",
+  Y: "#f5b012",
+  B: "#3b82f6",
+  NONE: "#66758d",
 };
 
 export interface DeviceInfo {

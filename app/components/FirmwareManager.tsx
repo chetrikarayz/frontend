@@ -157,7 +157,7 @@ export default function FirmwareManager() {
   return (
     <div className="space-y-6">
       {/* Firmware Versions */}
-      <div className="bg-white border border-border rounded-xl shadow-sm">
+      <div className="bg-surface border border-border rounded-xl shadow-sm">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div className="flex items-center gap-2">
             <Package size={16} className="text-primary" />
@@ -338,7 +338,7 @@ export default function FirmwareManager() {
       </div>
 
       {/* OTA Event History */}
-      <div className="bg-white border border-border rounded-xl shadow-sm">
+      <div className="bg-surface border border-border rounded-xl shadow-sm">
         <div className="flex items-center gap-2 px-5 py-4 border-b border-border">
           <History size={16} className="text-primary" />
           <h3 className="text-sm font-bold text-slate-900">OTA Update History</h3>

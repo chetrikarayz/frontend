@@ -132,7 +132,7 @@ export default function DeviceManager() {
 
   if (loading) {
     return (
-      <div className="bg-white border border-border rounded-xl shadow-sm p-8 text-center">
+      <div className="bg-surface border border-border rounded-xl shadow-sm p-8 text-center">
         <p className="text-xs text-slate-400">Loading devices...</p>
       </div>
     );
@@ -142,25 +142,25 @@ export default function DeviceManager() {
     <div className="space-y-6">
       {/* Stats bar */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+        <div className="bg-surface border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Monitor size={14} className="text-primary" /> Total Devices
           </div>
           <p className="text-2xl font-bold text-slate-900">{devices.length}</p>
         </div>
-        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+        <div className="bg-surface border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Radio size={14} className="text-green-500" /> Online
           </div>
           <p className="text-2xl font-bold text-green-600">{onlineCount}</p>
         </div>
-        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+        <div className="bg-surface border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <WifiOff size={14} className="text-slate-400" /> Offline
           </div>
           <p className="text-2xl font-bold text-slate-400">{offlineCount}</p>
         </div>
-        <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
+        <div className="bg-surface border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <RefreshCw size={14} className="text-primary" /> Auto-refresh
           </div>
@@ -169,7 +169,7 @@ export default function DeviceManager() {
       </div>
 
       {/* Command Panel */}
-      <div className="bg-white border border-border rounded-xl shadow-sm">
+      <div className="bg-surface border border-border rounded-xl shadow-sm">
         <div className="flex items-center gap-2 px-5 py-4 border-b border-border">
           <Cpu size={16} className="text-primary" />
           <h3 className="text-sm font-bold text-slate-900">Remote Command</h3>
@@ -243,7 +243,7 @@ export default function DeviceManager() {
       </div>
 
       {/* Device Table */}
-      <div className="bg-white border border-border rounded-xl shadow-sm">
+      <div className="bg-surface border border-border rounded-xl shadow-sm">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div className="flex items-center gap-2">
             <Monitor size={16} className="text-primary" />
@@ -328,30 +328,30 @@ export default function DeviceManager() {
                 <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                   <div className="space-y-2">
                     <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Hardware</h4>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">Free Heap</span>
                       <span className="font-mono font-bold text-slate-900">{(d.freeHeap / 1024).toFixed(1)} KB</span>
                     </div>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">Boot Count</span>
                       <span className="font-mono font-bold text-slate-900">{d.bootCount}</span>
                     </div>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">IP Address</span>
                       <span className="font-mono font-bold text-slate-900">{d.ipAddress || "—"}</span>
                     </div>
                   </div>
                   <div className="space-y-2">
                     <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider mb-2">Network</h4>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">RSSI</span>
                       <span className="font-mono font-bold text-slate-900">{d.rssi} dBm</span>
                     </div>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">Network</span>
                       <span className="font-mono font-bold text-slate-900">{d.wifiStatus || "cellular"}</span>
                     </div>
-                    <div className="flex justify-between py-1.5 px-2 bg-white rounded-lg border border-border">
+                    <div className="flex justify-between py-1.5 px-2 bg-surface rounded-lg border border-border">
                       <span className="text-slate-500">Restart Reason</span>
                       <span className="font-mono font-bold text-slate-900">{d.restartReason}</span>
                     </div>
@@ -361,7 +361,7 @@ export default function DeviceManager() {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         onClick={() => { setCmdDeviceId(d.deviceId); setCmdType("restart"); }}
-                        className="flex items-center justify-center gap-1.5 text-xs font-bold bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition-colors cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 text-xs font-bold bg-slate-200 text-slate-900 px-3 py-2 rounded-lg hover:bg-slate-300 transition-colors cursor-pointer"
                       >
                         <RotateCcw size={12} /> Restart
                       </button>

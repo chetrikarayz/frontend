@@ -1,10 +1,11 @@
 # Chetrika Rayz frontend
 
-Next.js 16 (App Router, React 19, Tailwind 4) site with two parts:
+Next.js 16 (App Router, React 19, Tailwind 4) site with two parts. The design is a dark theme defined in `app/globals.css` (the slate and status colours are remapped for dark surfaces; R, Y, B phase colours are `phase-r`, `phase-y`, `phase-b`).
 
 - **Public pages**: `/` (company site) and `/phase-swapper` (product page).
-- **Admin portal** under `/admin`: live DTMS/DPS telemetry, logs, phase-swapper control,
-  device fleet and firmware/OTA management. It talks to the
+- **Admin portal** (Grid Console) under `/admin`: live DTMS/DPS telemetry, logs,
+  phase-swapper control, daily swap schedules (Automation), guided bench tests with printable
+  reports, device fleet and firmware/OTA management. It talks to the
   [backend](https://github.com/chetrika-rayz/backend) API.
 
 Architecture notes: [docs/frontend-technical-architecture.md](docs/frontend-technical-architecture.md).
@@ -46,7 +47,9 @@ app/
   lib/devices.ts        shared device/phase types and colours
   components/AdminShell.tsx   sidebar, header and sign-in guard for every admin page
   components/DangerDialog.tsx danger-zone password → short-lived token
-  components/*Manager.tsx     device, firmware and phase-swapper screens
+  components/*Manager.tsx     device, firmware, phase-swapper, automation and bench-test screens
+  components/site/            public site nav, footer, waveform, contact form
+  lib/benchPlans.ts     DTMS and DPS bench-test steps
   admin/*/page.tsx      admin routes
 ```
 
