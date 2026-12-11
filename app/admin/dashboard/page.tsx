@@ -66,7 +66,7 @@ function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseDat
   ];
 
   return (
-    <div className="bg-white border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in">
+    <div className="bg-surface border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in">
       <div className="flex items-center gap-3 mb-4 pb-3 border-b border-border">
         <div className="w-8 h-8 flex items-center justify-center text-xs font-bold rounded-md" style={{ backgroundColor: color, color: "#fff" }} aria-hidden="true">{icon}</div>
         <h2 className="font-bold text-sm text-slate-900">{label}</h2>
@@ -85,9 +85,9 @@ function PhaseCard({ label, data, color, icon }: { label: string; data: PhaseDat
 
 function NeutralCard({ current }: { current: number }) {
   return (
-    <div className="bg-white border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in flex flex-col">
+    <div className="bg-surface border border-border rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow animate-fade-in flex flex-col">
       <div className="flex items-center gap-3 mb-4 pb-3 border-b border-border">
-        <div className="w-8 h-8 flex items-center justify-center text-xs font-bold bg-slate-700 text-white rounded-md" aria-hidden="true">N</div>
+        <div className="w-8 h-8 flex items-center justify-center text-xs font-bold bg-slate-300 text-slate-900 rounded-md" aria-hidden="true">N</div>
         <h2 className="font-bold text-sm text-slate-900">Neutral Current</h2>
       </div>
       <div className="flex items-baseline justify-center gap-2 py-4 flex-1">
@@ -121,8 +121,9 @@ function PhaseChart({ title, subtitle, data, domain }: {
   data: { time: string; "R-Phase": number; "Y-Phase": number; "B-Phase": number }[];
   domain?: [number, number];
 }) {
+  const gradId = title.replace(/\W+/g, "");
   return (
-    <div className="bg-white border border-border rounded-xl p-5 shadow-sm">
+    <div className="bg-surface border border-border rounded-xl p-5 shadow-sm">
       <div className="pb-3 mb-4 border-b border-border">
         <h3 className="text-sm font-bold text-slate-900">{title}</h3>
         <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
@@ -130,11 +131,19 @@ function PhaseChart({ title, subtitle, data, domain }: {
       <div className="h-48 md:h-64 text-xs font-mono">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-            <XAxis dataKey="time" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
-            <YAxis domain={domain} stroke="#64748b" tickLine={false} axisLine={false} />
+            <defs>
+              {(["R", "Y", "B"] as const).map(p => (
+                <linearGradient key={p} id={`fill-${gradId}-${p}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={PHASE_COLORS[p]} stopOpacity={0.14} />
+                  <stop offset="100%" stopColor={PHASE_COLORS[p]} stopOpacity={0} />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
+            <XAxis dataKey="time" stroke="#66758d" tickLine={false} axisLine={false} tickFormatter={formatChartTime} />
+            <YAxis domain={domain} stroke="#66758d" tickLine={false} axisLine={false} />
             <Tooltip
-              contentStyle={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 0, fontSize: 12 }}
+              contentStyle={{ background: "#0b111c", border: "1px solid #1b2536", borderRadius: 10, fontSize: 12, color: "#e6ebf2" }}
               labelFormatter={(l) => formatChartTime(String(l))}
             />
             {(["R", "Y", "B"] as const).map(p => (
@@ -143,8 +152,7 @@ function PhaseChart({ title, subtitle, data, domain }: {
                 type="monotone"
                 dataKey={`${p}-Phase`}
                 stroke={PHASE_COLORS[p]}
-                fill={PHASE_COLORS[p]}
-                fillOpacity={0.06}
+                fill={`url(#fill-${gradId}-${p})`}
                 strokeWidth={1.5}
                 dot={false}
                 isAnimationActive={false}
@@ -372,7 +380,7 @@ export default function AdminDashboard() {
       {() => (
         <div className="space-y-4 md:space-y-6">
           {/* Device Selector Bar */}
-          <div className="bg-white border border-border rounded-xl px-4 md:px-5 py-3 shadow-sm flex flex-wrap items-center gap-3">
+          <div className="bg-surface border border-border rounded-xl px-4 md:px-5 py-3 shadow-sm flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <label htmlFor="dashboard-device" className="text-xs font-bold text-slate-500 uppercase tracking-wider">Device</label>
               <select
@@ -410,11 +418,11 @@ export default function AdminDashboard() {
           )}
 
           {!hasTried && selectedDevice ? (
-            <div className="bg-white border border-border p-6 md:p-10 text-center rounded-xl" role="status">
+            <div className="bg-surface border border-border p-6 md:p-10 text-center rounded-xl" role="status">
               <p className="text-slate-500 text-sm">Establishing telemetry connection…</p>
             </div>
           ) : !latest ? (
-            <div className="bg-white border border-border p-6 md:p-10 text-center rounded-xl">
+            <div className="bg-surface border border-border p-6 md:p-10 text-center rounded-xl">
               <p className="text-slate-500 text-sm">
                 {selectedDevice ? `Waiting for sensor data from device ${selectedDevice}...` : "No device has sent data yet."}
               </p>
@@ -431,7 +439,7 @@ export default function AdminDashboard() {
 
               {history.length > 1 && (
                 <>
-                  <div className="flex items-center justify-between bg-white border border-border rounded-xl px-4 py-3 shadow-sm">
+                  <div className="flex items-center justify-between bg-surface border border-border rounded-xl px-4 py-3 shadow-sm">
                     <div className="flex items-center gap-2">
                       <button onClick={goBack} aria-label="Previous hour" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer">
                         <ChevronLeft size={18} strokeWidth={2} />

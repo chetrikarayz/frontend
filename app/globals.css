@@ -1,89 +1,182 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #09090b;
-  --primary: #ea580c; /* Orange to match logo */
-  --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #f97316;
-  --accent-foreground: #fafafa;
-  --border: #e4e4e7;
-  --card: #ffffff;
-  --card-foreground: #09090b;
-  
-  --dark-bg: #030712;
-  --dark-foreground: #f8fafc;
-  --dark-card: #0f172a;
-  --dark-border: #1e293b;
-}
+/* ==========================================================================
+   Chetrika Rayz design system: dark "grid console".
+   Deep navy surfaces, brand orange for action, and the three phase colours
+   (R red, Y amber, B blue) as the recurring motif.
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-border: var(--border);
-  --color-dark-bg: var(--dark-bg);
-  --color-dark-card: var(--dark-card);
-  /* next/font exposes Geist under a generated family name via these
-     variables; the literal "Inter"/"Geist" names never matched a loaded font. */
+   The slate and status palettes are redefined for a dark UI, so existing
+   utility classes (text-slate-900 = primary text, bg-slate-50 = inset panel,
+   bg-red-50 = error tint) render correctly on dark surfaces.
+   ========================================================================== */
+
+@theme {
+  --color-background: #05080f;
+  --color-foreground: #e6ebf2;
+  --color-surface: #0b111c;
+  --color-surface-2: #101827;
+  --color-border: #1b2536;
+  --color-primary: #ff6b1f;
+  --color-primary-foreground: #ffffff;
+  --color-phase-r: #ef4444;
+  --color-phase-y: #f5b012;
+  --color-phase-b: #3b82f6;
+  --color-signal: #2dd4bf;
+
+  /* slate: 50 = darkest inset surface ... 900 = brightest text */
+  --color-slate-50: #0e1522;
+  --color-slate-100: #131c2c;
+  --color-slate-200: #1c2738;
+  --color-slate-300: #2a374c;
+  --color-slate-400: #66758d;
+  --color-slate-500: #8492a8;
+  --color-slate-600: #a2aec0;
+  --color-slate-700: #c2cbd8;
+  --color-slate-800: #dbe2eb;
+  --color-slate-900: #f1f4f8;
+  --color-slate-950: #ffffff;
+
+  --color-red-50: #220d12;
+  --color-red-100: #2f1118;
+  --color-red-200: #521a24;
+  --color-red-300: #7f2430;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #f25a5a;
+  --color-red-700: #fca5a5;
+
+  --color-green-50: #0a1f16;
+  --color-green-100: #0e2a1d;
+  --color-green-200: #164430;
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-600: #34d47a;
+  --color-green-700: #86efac;
+
+  --color-amber-50: #231908;
+  --color-amber-100: #30220a;
+  --color-amber-200: #533a10;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+
+  --color-blue-50: #0b1830;
+  --color-blue-100: #0f2040;
+  --color-blue-200: #173263;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #60a5fa;
+  --color-blue-700: #93c5fd;
+
+  --color-orange-50: #231206;
+  --color-orange-100: #301809;
+  --color-orange-200: #55280f;
+  --color-orange-700: #fdba74;
+
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --breakpoint-xs: 480px;
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
+:root {
+  color-scheme: dark;
+}
+
+html {
   scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-slate-800);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+  color: #fff;
+}
+
+/* Native form controls and date pickers on dark surfaces */
+input, select, textarea {
+  color: var(--color-slate-900);
+  background-color: var(--color-slate-50);
+}
+input::placeholder, textarea::placeholder {
+  color: var(--color-slate-400);
+}
+option {
+  background: var(--color-surface);
 }
 
 @layer utilities {
   .text-gradient {
-    background: linear-gradient(135deg, var(--primary) 0%, #fcd34d 100%);
+    background: linear-gradient(100deg, #ff6b1f 0%, #ffb020 55%, #ffd166 100%);
     -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
     background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .text-gradient-phase {
+    background: linear-gradient(100deg, var(--color-phase-r), var(--color-phase-y) 50%, var(--color-phase-b));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  /* Translucent panel with a hairline border and a faint top highlight. */
+  .glass {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .hairline {
+    border-color: rgba(148, 163, 184, 0.14);
+  }
+  /* Engineering-paper grid that fades out towards the edges. */
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+    -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+  }
+  .glow-primary {
+    box-shadow: 0 0 0 1px rgba(255, 107, 31, 0.35), 0 8px 30px -6px rgba(255, 107, 31, 0.45);
+  }
+  .card-lift {
+    transition: transform 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
+  }
+  .card-lift:hover {
+    transform: translateY(-3px);
+    border-color: rgba(255, 107, 31, 0.35);
   }
 }
 
-@keyframes float {
-  0% { transform: translateY(0px); }
-  50% { transform: translateY(-10px); }
-  100% { transform: translateY(0px); }
-}
-
-.animate-float {
-  animation: float 6s ease-in-out infinite;
-}
-
-/* Used by the admin screens; these classes were referenced but never defined. */
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-
 @keyframes pulse-soft {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
 }
-
-.animate-fade-in {
-  animation: fade-in 0.3s ease-out both;
+@keyframes wave-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+@keyframes ping-slow {
+  0% { transform: scale(1); opacity: 0.7; }
+  80%, 100% { transform: scale(2.4); opacity: 0; }
 }
 
-.animate-pulse-soft {
-  animation: pulse-soft 1.6s ease-in-out infinite;
-}
-
-.animate-spin-slow {
-  animation: spin 3s linear infinite;
-}
+.animate-fade-in { animation: fade-in 0.3s ease-out both; }
+.animate-pulse-soft { animation: pulse-soft 1.6s ease-in-out infinite; }
+.animate-spin-slow { animation: spin 3s linear infinite; }
+.animate-wave { animation: wave-scroll 6s linear infinite; }
+.animate-ping-slow { animation: ping-slow 2.4s cubic-bezier(0, 0, 0.2, 1) infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -92,4 +185,21 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+@media print {
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; color: #000; }
+  body * { background: transparent !important; box-shadow: none !important; }
+  /* Bench-test report: black on white, keep the result colours. */
+  .print-report, .print-report * {
+    color: #111 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    border-color: #d0d5dd !important;
+  }
+  .print-report .glass { border: 1px solid #d0d5dd !important; }
+  .print-report .text-green-500 { color: #15803d !important; }
+  .print-report .text-red-500 { color: #b91c1c !important; }
 }

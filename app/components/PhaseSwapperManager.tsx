@@ -62,7 +62,7 @@ function SwapperCard({ swapper, live, now, onSwap, onDelete, onClearFault, onSet
   const phaseData = live?.phases?.[activePhase];
 
   return (
-    <div className="bg-white border border-border rounded-xl shadow-sm overflow-hidden">
+    <div className="bg-surface border border-border rounded-xl shadow-sm overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-3 border-b border-border">
         <div className="flex items-center gap-3">
@@ -287,7 +287,7 @@ function SwapperCard({ swapper, live, now, onSwap, onDelete, onClearFault, onSet
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-white rounded-lg px-3 py-2 border border-border">
+    <div className="bg-surface rounded-lg px-3 py-2 border border-border">
       <div className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">{label}</div>
       <div className="text-sm font-bold text-slate-800 mt-0.5">{value}</div>
     </div>
@@ -404,7 +404,7 @@ export default function PhaseSwapperManager() {
 
   if (loading) {
     return (
-      <div className="bg-white border border-border rounded-xl shadow-sm p-8 text-center">
+      <div className="bg-surface border border-border rounded-xl shadow-sm p-8 text-center">
         <p className="text-xs text-slate-400">Loading phase swappers...</p>
       </div>
     );
@@ -426,7 +426,7 @@ export default function PhaseSwapperManager() {
       ))}
 
       {swappers.length === 0 && (
-        <div className="bg-white border border-border rounded-xl shadow-sm p-8 text-center text-xs text-slate-400">
+        <div className="bg-surface border border-border rounded-xl shadow-sm p-8 text-center text-xs text-slate-400">
           No phase swappers registered.
         </div>
       )}
@@ -453,7 +453,7 @@ export default function PhaseSwapperManager() {
       </div>
 
       {showRegister && (
-        <div className="bg-white border border-border rounded-xl shadow-sm p-5 space-y-4">
+        <div className="bg-surface border border-border rounded-xl shadow-sm p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="swapper-name" className="text-xs font-medium text-slate-600 block mb-1">Device Name / ID</label>

@@ -35,8 +35,8 @@ export default function AdminLogin() {
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none"></div>
       <div className="absolute -top-40 -right-40 w-96 h-96 bg-primary/20 rounded-full blur-[100px] pointer-events-none"></div>
 
-      <header className="border-b border-border h-16 md:h-20 w-full flex items-center px-4 md:px-6 fixed top-0 bg-white/80 backdrop-blur-md z-10">
-        <Link href="/" className="inline-flex items-center gap-2 text-xs md:text-sm text-slate-500 hover:text-primary transition-colors font-medium cursor-pointer bg-white px-3 md:px-4 py-2 rounded-lg border border-border shadow-sm">
+      <header className="border-b border-border h-16 md:h-20 w-full flex items-center px-4 md:px-6 fixed top-0 bg-surface/80 backdrop-blur-md z-10">
+        <Link href="/" className="inline-flex items-center gap-2 text-xs md:text-sm text-slate-500 hover:text-primary transition-colors font-medium cursor-pointer bg-surface px-3 md:px-4 py-2 rounded-lg border border-border shadow-sm">
           <ArrowLeft size={16} /> Return to Site
         </Link>
       </header>
@@ -44,7 +44,7 @@ export default function AdminLogin() {
       <main className="flex-1 flex flex-col items-center justify-center p-4 md:p-6 mt-16 relative z-10">
         <div className="w-full max-w-[400px]">
           <div className="text-center mb-6 md:mb-8">
-            <div className="w-14 h-14 md:w-16 md:h-16 bg-white border border-border shadow-md rounded-2xl flex items-center justify-center mx-auto mb-4 md:mb-5 relative overflow-hidden">
+            <div className="w-14 h-14 md:w-16 md:h-16 bg-surface border border-border shadow-md rounded-2xl flex items-center justify-center mx-auto mb-4 md:mb-5 relative overflow-hidden">
                 <LogoMark className="h-7 w-7 md:h-8 md:w-8 text-primary" />
               </div>
               <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">System Portal</h1>
@@ -52,7 +52,7 @@ export default function AdminLogin() {
                 <Shield size={14} className="text-primary shrink-0" /> Authorized personnel only
               </p>
             </div>
-          <div className="bg-white border border-border rounded-2xl shadow-xl shadow-slate-200/50 p-6 md:p-8 backdrop-blur-xl">
+          <div className="bg-surface border border-border rounded-2xl shadow-xl shadow-slate-200/50 p-6 md:p-8 backdrop-blur-xl">
             {errorMsg && (
               <div role="alert" className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl text-red-600 text-sm flex gap-3 items-start font-medium">
                 <span>{errorMsg}</span>
