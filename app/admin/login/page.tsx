@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, User, ArrowLeft, Shield } from "lucide-react";
 import Link from "next/link";
-import Image from "next/image";
+import { ApiError, login, saveSession } from "../../lib/api";
+import { LogoMark } from "../../components/Logo";
 
 export default function AdminLogin() {
   const router = useRouter();
@@ -18,22 +19,11 @@ export default function AdminLogin() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
-      const res = await fetch(`${API_URL}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        localStorage.setItem("adminToken", data.token);
-        localStorage.setItem("adminRole", data.role);
-        router.push("/admin/dashboard");
-      } else {
-        setErrorMsg(data.error || "Authentication failed");
-      }
-    } catch {
-      setErrorMsg("System offline or network connection failed.");
+      const token = await login(username, password);
+      saveSession(token);
+      router.push("/admin/dashboard");
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "System offline or network connection failed.");
     } finally {
       setLoading(false);
     }
@@ -55,11 +45,7 @@ export default function AdminLogin() {
         <div className="w-full max-w-[400px]">
           <div className="text-center mb-6 md:mb-8">
             <div className="w-14 h-14 md:w-16 md:h-16 bg-white border border-border shadow-md rounded-2xl flex items-center justify-center mx-auto mb-4 md:mb-5 relative overflow-hidden">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-7 w-7 md:h-8 md:w-8 text-primary">
-                  <path d="M12 2L4 7V17L12 22L20 17V7L12 2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
-                  <path d="M12 6L8 9V15L12 18L16 15V9L12 6Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" opacity="0.6"/>
-                  <path d="M12 10L10.5 12L12 14L13.5 12L12 10Z" fill="currentColor" opacity="0.8"/>
-                </svg>
+                <LogoMark className="h-7 w-7 md:h-8 md:w-8 text-primary" />
               </div>
               <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900">System Portal</h1>
               <p className="text-slate-500 font-medium text-xs md:text-sm mt-1.5 flex items-center justify-center gap-1.5">
@@ -68,29 +54,29 @@ export default function AdminLogin() {
             </div>
           <div className="bg-white border border-border rounded-2xl shadow-xl shadow-slate-200/50 p-6 md:p-8 backdrop-blur-xl">
             {errorMsg && (
-              <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl text-red-600 text-sm flex gap-3 items-start font-medium">
+              <div role="alert" className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl text-red-600 text-sm flex gap-3 items-start font-medium">
                 <span>{errorMsg}</span>
               </div>
             )}
             <form onSubmit={handleLogin} className="space-y-5">
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2 pointer-events-none">Username</label>
+                <label htmlFor="login-username" className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Username</label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                    <User className="h-4 w-4 text-slate-400" />
+                    <User className="h-4 w-4 text-slate-400" aria-hidden="true" />
                   </div>
-                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)}
+                  <input id="login-username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)}
                     className="w-full bg-slate-50 border border-border text-slate-900 rounded-xl py-3 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-medium"
                     placeholder="Enter username" required />
                 </div>
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2 pointer-events-none">Password</label>
+                <label htmlFor="login-password" className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-2">Password</label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                    <Lock className="h-4 w-4 text-slate-400" />
+                    <Lock className="h-4 w-4 text-slate-400" aria-hidden="true" />
                   </div>
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                  <input id="login-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
                     className="w-full bg-slate-50 border border-border text-slate-900 rounded-xl py-3 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-sm font-medium"
                     placeholder="Enter password" required />
                 </div>

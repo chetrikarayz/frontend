@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Chetrika Rayz frontend
 
-## Getting Started
+Next.js 16 (App Router, React 19, Tailwind 4) site with two parts:
 
-First, run the development server:
+- **Public pages**: `/` (company site) and `/phase-swapper` (product page).
+- **Admin portal** under `/admin`: live DTMS/DPS telemetry, logs, phase-swapper control,
+  device fleet and firmware/OTA management. It talks to the
+  [backend](https://github.com/chetrika-rayz/backend) API.
+
+Architecture notes: [docs/frontend-technical-architecture.md](docs/frontend-technical-architecture.md).
+
+## Run locally
+
+Requires Node.js 20+ and pnpm.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
+cp .env.example .env.local     # then set NEXT_PUBLIC_API_URL
+pnpm dev                       # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Start the backend first. Sign in at `/admin/login` with an account created by the backend
+(see its README).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | Purpose |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | Backend base URL, e.g. `https://api.example.com`. Inlined at **build** time, so set it before `pnpm build`. Defaults to `http://localhost:5000` in development. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Set the backend's `FRONTEND_URL` to this site's origin so CORS allows it.
 
-## Learn More
+## Scripts
 
-To learn more about Next.js, take a look at the following resources:
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Development server |
+| `pnpm build` / `pnpm start` | Production build and server |
+| `pnpm lint` | ESLint (Next core-web-vitals + TypeScript rules) |
+| `pnpm typecheck` | `tsc --noEmit` |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Code layout
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+app/
+  lib/api.ts            API client: auth header, 401 handling, URL encoding, errors
+  lib/hooks.ts          useSession, usePolling (no overlapping requests, abort on unmount)
+  lib/devices.ts        shared device/phase types and colours
+  components/AdminShell.tsx   sidebar, header and sign-in guard for every admin page
+  components/DangerDialog.tsx danger-zone password → short-lived token
+  components/*Manager.tsx     device, firmware and phase-swapper screens
+  admin/*/page.tsx      admin routes
+```
 
-## Deploy on Vercel
+## Security notes
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- The session token is kept in `localStorage`. Admin routes are guarded in the browser only;
+  the backend checks the token and role on every request. The role shown in the UI is read
+  from the token, not from a separate editable value.
+- Danger-zone actions (mock data, energy reset, data wipe) ask for the danger-zone password,
+  which the backend exchanges for a 5-minute token required by the action itself.
+- Moving the session to an httpOnly cookie would remove the token from JavaScript entirely.
+  That needs backend cookie support and the frontend and API on the same site; it is not done yet.

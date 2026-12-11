@@ -136,7 +136,7 @@ const NewHeroRight = () => (
           <span className="text-blue-400">systemStatus</span> = {"{"}
           <br />
           &nbsp;&nbsp;nodeId:{" "}
-          <span className="text-green-400">'CR-7842'</span>,
+          <span className="text-green-400">{"'CR-7842'"}</span>,
           <br />
           &nbsp;&nbsp;uptime: <span className="text-amber-400">
             99.998
@@ -147,7 +147,7 @@ const NewHeroRight = () => (
           <br />
           &nbsp;&nbsp;&nbsp;&nbsp;R:{" "}
           <span className="text-amber-400">240</span>,{" "}
-          <span className="text-slate-500">// Amps</span>
+          <span className="text-slate-500">{"// Amps"}</span>
           <br />
           &nbsp;&nbsp;&nbsp;&nbsp;Y:{" "}
           <span className="text-amber-400">238</span>,
@@ -164,7 +164,7 @@ const NewHeroRight = () => (
           <br />
           <br />
           <span className="text-slate-500">
-            // Auto-rebalancing initiated...
+            {"// Auto-rebalancing initiated..."}
           </span>
           <br />
           <br />

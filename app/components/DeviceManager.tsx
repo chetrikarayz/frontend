@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Monitor, Radio, WifiOff, RotateCcw, Download, RefreshCw, Zap, Trash2, Clock, AlertTriangle, Cpu, ChevronDown, ChevronRight } from "lucide-react";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+import { useState } from "react";
+import { Monitor, Radio, WifiOff, RotateCcw, Download, RefreshCw, Zap, AlertTriangle, Cpu, ChevronDown, ChevronRight } from "lucide-react";
+import { apiJson, errorMessage, seg } from "../lib/api";
+import { usePolling } from "../lib/hooks";
 
 interface Device {
   _id: string;
   deviceId: string;
+  name?: string;
+  deviceType?: "DTMS" | "DPS" | null;
   firmwareVersion: string;
-  apiKey: string;
   lastSeen: string;
   rssi: number;
   freeHeap: number;
@@ -21,9 +22,10 @@ interface Device {
   status: "online" | "offline" | "fault";
 }
 
-interface CommandResult {
-  message: string;
-  command: any;
+interface DevicesResponse {
+  devices?: Device[];
+  onlineCount?: number;
+  offlineCount?: number;
 }
 
 export default function DeviceManager() {
@@ -34,7 +36,6 @@ export default function DeviceManager() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [expandedDevice, setExpandedDevice] = useState<string | null>(null);
-  const [commanding, setCommanding] = useState<string | null>(null);
 
   // Command form
   const [cmdDeviceId, setCmdDeviceId] = useState("");
@@ -42,69 +43,60 @@ export default function DeviceManager() {
   const [cmdParams, setCmdParams] = useState("{}");
   const [sendingCmd, setSendingCmd] = useState(false);
 
-  const token = typeof window !== "undefined" ? localStorage.getItem("adminToken") : null;
-
-  const fetchDevices = useCallback(async () => {
-    if (!token) return;
+  const fetchDevices = async (signal?: AbortSignal) => {
     try {
-      const res = await fetch(`${API_URL}/api/iot/devices`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setDevices(d.devices || []);
-        setOnlineCount(d.onlineCount ?? 0);
-        setOfflineCount(d.offlineCount ?? 0);
-      }
-    } catch {
-      setError("Failed to load devices");
+      const d = await apiJson<DevicesResponse>("/api/iot/devices", { signal });
+      setDevices(d.devices || []);
+      setOnlineCount(d.onlineCount ?? 0);
+      setOfflineCount(d.offlineCount ?? 0);
+    } catch (err) {
+      setError(errorMessage(err, "Failed to load devices"));
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  };
 
-  useEffect(() => {
-    fetchDevices();
-    const interval = setInterval(fetchDevices, 10000);
-    return () => clearInterval(interval);
-  }, [fetchDevices]);
+  usePolling(fetchDevices, 10000);
 
   const sendCommand = async () => {
-    if (!token || !cmdDeviceId.trim()) return;
-    setSendingCmd(true);
+    const id = cmdDeviceId.trim();
+    if (!id) return;
     setError("");
     setSuccess("");
 
-    try {
-      const device = devices.find(d => d.deviceId === cmdDeviceId.trim());
-      if (!device) {
-        setError("Device not found. Enter a valid deviceId.");
-        setSendingCmd(false);
+    const device = devices.find(d => d.deviceId === id);
+    if (!device) {
+      setError("Device not found. Enter a valid deviceId.");
+      return;
+    }
+
+    // Invalid JSON used to be replaced with {} silently, so a typo in OTA
+    // parameters still sent the command.
+    let params: unknown = {};
+    if (cmdParams.trim()) {
+      try {
+        params = JSON.parse(cmdParams);
+      } catch {
+        setError("Params must be valid JSON, e.g. {\"version\":\"2.3.0\"}");
         return;
       }
-
-      let params = {};
-      try { params = JSON.parse(cmdParams); } catch { params = {}; }
-
-      const res = await fetch(`${API_URL}/api/iot/devices/${device.deviceId}/command`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          command: cmdType,
-          device_id: cmdDeviceId.trim(),
-          params
-        })
-      });
-
-      if (res.ok) {
-        const d = await res.json();
-        setSuccess(`Command '${cmdType}' sent to ${cmdDeviceId.trim()}`);
-      } else {
-        const d = await res.json();
-        setError(d.error || "Failed to send command");
+      if (params === null || typeof params !== "object" || Array.isArray(params)) {
+        setError("Params must be a JSON object");
+        return;
       }
-    } catch {
-      setError("Network error sending command");
+    }
+
+    if (cmdType === "restart" && !window.confirm(`Restart ${id}? It will be offline for about a minute.`)) return;
+
+    setSendingCmd(true);
+    try {
+      await apiJson(`/api/iot/devices/${seg(device.deviceId)}/command`, {
+        method: "POST",
+        body: { command: cmdType, params },
+      });
+      setSuccess(`Command '${cmdType}' queued for ${id}. The device picks it up on its next poll.`);
+    } catch (err) {
+      setError(errorMessage(err, "Failed to send command"));
     } finally {
       setSendingCmd(false);
     }
@@ -133,23 +125,10 @@ export default function DeviceManager() {
     return <span className="text-red-500 font-medium">Poor</span>;
   };
 
-  const commandIcon = (type: string) => {
-    switch (type) {
-      case "restart": return <RotateCcw size={14} />;
-      case "ota": return <Download size={14} />;
-      case "reset_energy": return <Zap size={14} />;
-      case "clear_logs": return <Trash2 size={14} />;
-      case "sync_time": return <Clock size={14} />;
-      default: return <Cpu size={14} />;
-    }
-  };
-
   const toggleExpand = (deviceId: string) => {
     setExpandedDevice(expandedDevice === deviceId ? null : deviceId);
   };
 
-  const displayOnline = onlineCount;
-  const displayOffline = offlineCount;
 
   if (loading) {
     return (
@@ -173,13 +152,13 @@ export default function DeviceManager() {
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <Radio size={14} className="text-green-500" /> Online
           </div>
-          <p className="text-2xl font-bold text-green-600">{displayOnline}</p>
+          <p className="text-2xl font-bold text-green-600">{onlineCount}</p>
         </div>
         <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
             <WifiOff size={14} className="text-slate-400" /> Offline
           </div>
-          <p className="text-2xl font-bold text-slate-400">{displayOffline}</p>
+          <p className="text-2xl font-bold text-slate-400">{offlineCount}</p>
         </div>
         <div className="bg-white border border-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-1">
@@ -197,23 +176,24 @@ export default function DeviceManager() {
         </div>
         <div className="p-4 md:p-5">
           {error && (
-            <div className="mb-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-center gap-2">
+            <div role="alert" className="mb-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 flex items-center gap-2">
               <AlertTriangle size={14} /> {error}
             </div>
           )}
           {success && (
-            <div className="mb-3 p-2.5 bg-green-50 border border-green-200 rounded-lg text-xs text-green-700 flex items-center gap-2">
+            <div role="status" className="mb-3 p-2.5 bg-green-50 border border-green-200 rounded-lg text-xs text-green-700 flex items-center gap-2">
               <RefreshCw size={14} /> {success}
             </div>
           )}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Device ID</label>
+              <label htmlFor="cmd-device" className="text-xs font-medium text-slate-600 block mb-1">Device ID</label>
               <input
+                id="cmd-device"
                 list="device-ids"
                 value={cmdDeviceId}
                 onChange={e => setCmdDeviceId(e.target.value)}
-                placeholder="e.g. 0xABCDEF123456"
+                placeholder="e.g. A1B2C3D4E5F6"
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               />
               <datalist id="device-ids">
@@ -223,27 +203,29 @@ export default function DeviceManager() {
               </datalist>
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">Command</label>
+              <label htmlFor="cmd-type" className="text-xs font-medium text-slate-600 block mb-1">Command</label>
               <select
+                id="cmd-type"
                 value={cmdType}
                 onChange={e => setCmdType(e.target.value)}
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               >
                 <option value="restart">Restart</option>
-                <option value="ota">OTA Check</option>
+                <option value="ota">OTA update</option>
                 <option value="reset_energy">Reset Energy</option>
                 <option value="sync_time">Sync Time</option>
                 <option value="clear_logs">Clear Logs</option>
               </select>
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 block mb-1">
+              <label htmlFor="cmd-params" className="text-xs font-medium text-slate-600 block mb-1">
                 {cmdType === "ota" ? "Version / Channel (JSON)" : "Params (JSON)"}
               </label>
               <input
+                id="cmd-params"
                 value={cmdParams}
                 onChange={e => setCmdParams(e.target.value)}
-                placeholder={cmdType === "ota" ? '{"channel":"stable"}' : '{"key": "value"}'}
+                placeholder={cmdType === "ota" ? '{"version":"2.3.0"} or {"channel":"stable"}' : '{}'}
                 className="w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20"
               />
             </div>
@@ -269,7 +251,7 @@ export default function DeviceManager() {
             <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">{devices.length} devices</span>
           </div>
           <button
-            onClick={fetchDevices}
+            onClick={() => fetchDevices()}
             className="flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-border px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <RefreshCw size={14} /> Refresh
@@ -286,6 +268,7 @@ export default function DeviceManager() {
               <thead>
                 <tr className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider">
                   <th className="text-left px-5 py-3">Device ID</th>
+                  <th className="text-left px-4 py-3">Type</th>
                   <th className="text-left px-4 py-3">Status</th>
                   <th className="text-left px-4 py-3">FW Version</th>
                   <th className="text-left px-4 py-3">Signal</th>
@@ -299,7 +282,9 @@ export default function DeviceManager() {
                   <tr key={d._id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-5 py-3">
                       <span className="font-bold text-slate-900 font-mono text-[11px]">{d.deviceId}</span>
+                      {d.name && d.name !== d.deviceId && <span className="block text-[10px] text-slate-400">{d.name}</span>}
                     </td>
+                    <td className="px-4 py-3 text-slate-600 font-bold">{d.deviceType || "—"}</td>
                     <td className="px-4 py-3">
                       <span className="inline-flex items-center gap-1.5">
                         {statusDot(d.status)}
@@ -319,6 +304,8 @@ export default function DeviceManager() {
                     <td className="px-4 py-3 text-center">
                       <button
                         onClick={() => toggleExpand(d.deviceId)}
+                        aria-expanded={expandedDevice === d.deviceId}
+                        aria-label={`${expandedDevice === d.deviceId ? "Hide" : "Show"} details for ${d.deviceId}`}
                         className="inline-flex items-center gap-1 text-primary hover:bg-primary/5 px-2 py-1 rounded-lg transition-colors cursor-pointer"
                       >
                         {expandedDevice === d.deviceId ? <ChevronDown size={14} /> : <ChevronRight size={14} />}

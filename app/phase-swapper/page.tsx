@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion, useInView } from "framer-motion";
-import { useRef } from "react";
+import { motion } from "framer-motion";
 import { ArrowRight, Zap, Shuffle, Gauge, Shield, Activity, Cpu, BarChart3, RefreshCw, Network, CheckCircle, ChevronRight } from "lucide-react";
 
 const easeOut = [0.25, 0.1, 0.25, 1] as const;
