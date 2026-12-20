@@ -16,22 +16,25 @@ export function OnlineDot({ online, label = true }: { online: boolean; label?: b
 }
 
 /** DTMS dropdown. Online units are listed first and marked. */
-export function DtmsSelect({ id, dtms, value, onChange }: {
+export function DtmsSelect({ id, dtms, value, onChange, extra = [] }: {
   id: string;
   dtms: DtmsNode[];
   value: string;
   onChange: (deviceId: string) => void;
+  /** Extra options after the DTMS list, e.g. "Unmapped DPS". */
+  extra?: { value: string; label: string }[];
 }) {
   return (
     <div className="flex items-center gap-2 min-w-0">
       <label htmlFor={id} className="text-xs font-bold text-slate-500 uppercase tracking-wider shrink-0">DTMS</label>
       <select id={id} value={value} onChange={e => onChange(e.target.value)} className={SELECT_CLASS}>
-        {dtms.length === 0 && <option value="">No DTMS registered</option>}
+        {dtms.length === 0 && extra.length === 0 && <option value="">No DTMS registered</option>}
         {dtms.map(d => (
           <option key={d.deviceId} value={d.deviceId}>
             {d.online ? "● " : "○ "}{deviceLabel(d)}{d.online ? "" : " (offline)"}
           </option>
         ))}
+        {extra.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </div>
   );

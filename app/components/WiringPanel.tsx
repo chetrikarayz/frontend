@@ -128,9 +128,13 @@ export default function WiringPanel({ dps, flash, onChanged }: { dps: DpsNode; f
                 {[1, 3, 7, 14, 30].map(d => <option key={d} value={d}>{d} day{d > 1 ? "s" : ""}</option>)}
               </select>
             </label>
-            <button onClick={runCheck} disabled={checking} className="inline-flex items-center gap-1.5 font-bold text-white bg-primary px-2.5 py-1.5 rounded-lg cursor-pointer disabled:opacity-50">
-              {checking ? <RefreshCw size={12} className="animate-spin" /> : <Search size={12} />} Check wiring
-            </button>
+            {dps.dtmsId ? (
+              <button onClick={runCheck} disabled={checking} className="inline-flex items-center gap-1.5 font-bold text-white bg-primary px-2.5 py-1.5 rounded-lg cursor-pointer disabled:opacity-50">
+                {checking ? <RefreshCw size={12} className="animate-spin" /> : <Search size={12} />} Check wiring
+              </button>
+            ) : (
+              <span className="text-amber-600">Map this DPS to a DTMS to run the check; it compares the DPS with that transformer.</span>
+            )}
             <button onClick={() => startEdit({})} className="font-bold text-slate-600 bg-slate-50 border border-border px-2.5 py-1.5 rounded-lg cursor-pointer">
               Set by hand
             </button>

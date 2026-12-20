@@ -6,7 +6,7 @@
 // themselves; an OTA only happens when it is sent from here.
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle, Clock, Download, History, RefreshCw, RotateCcw, Timer, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle, Clock, Download, History, Link2, RefreshCw, RotateCcw, Timer, Trash2, Zap } from "lucide-react";
 import { apiJson, errorMessage, isAbortError, query, seg } from "../lib/api";
 import { usePolling, useSession, useTimeoutCleanup } from "../lib/hooks";
 import { PHASES, PHASE_COLORS, type Phase } from "../lib/devices";
@@ -251,8 +251,9 @@ function DtmsPanel({ dtms, firmwares, flash }: { dtms: DtmsNode; firmwares: Firm
   );
 }
 
-function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwares: FirmwareEntry[]; flash: Flash; onChanged: () => void }) {
+function DpsControl({ dps, firmwares, flash, onChanged, mapTo }: { dps: DpsLive; firmwares: FirmwareEntry[]; flash: Flash; onChanged: () => void; mapTo?: DtmsNode[] }) {
   const [busy, setBusy] = useState(false);
+  const [mapTarget, setMapTarget] = useState("");
   const [delay, setDelay] = useState<number | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -293,6 +294,28 @@ function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwa
         </button>
       }
     >
+      {mapTo && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 border-t border-border pt-2">
+          <Link2 size={12} aria-hidden="true" /> Map to DTMS
+          <select
+            value={mapTarget}
+            onChange={e => setMapTarget(e.target.value)}
+            aria-label={`DTMS for ${dps.name || dps.deviceId}`}
+            className="text-xs border border-border rounded-lg px-2 py-1 bg-surface outline-none focus:ring-2 focus:ring-primary/20 font-mono max-w-[200px]"
+          >
+            <option value="">Choose…</option>
+            {mapTo.map(d => <option key={d.deviceId} value={d.deviceId}>{deviceLabel(d)}</option>)}
+          </select>
+          <button
+            disabled={busy || !mapTarget}
+            onClick={() => run(() => apiJson(`/api/iot/devices/${seg(dps.deviceId)}`, { method: "PATCH", body: { dtmsId: mapTarget } }), `${dps.name || dps.deviceId} mapped to ${mapTarget}`, "Mapping failed")}
+            className={`${btn} bg-primary text-white hover:bg-primary/90`}
+          >
+            Map
+          </button>
+          <span className="text-slate-400">Analytics, suggestions and the optimizer need a mapping.</span>
+        </div>
+      )}
       {!canControl ? (
         <p className="text-[11px] text-amber-600">This DPS has no phase-swapper record. Edit it in Devices to create one.</p>
       ) : (
@@ -364,6 +387,8 @@ function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwa
   );
 }
 
+const UNMAPPED = "__unmapped__";
+
 export default function PhaseSwapperManager() {
   const session = useSession();
   const ready = !!session;
@@ -374,6 +399,10 @@ export default function PhaseSwapperManager() {
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [liveTick, setLiveTick] = useState(0);
   const dtmsId = topo.selectedId;
+  const [showUnmapped, setShowUnmapped] = useState(false);
+  const unmappedList = topo.topology?.unmapped ?? [];
+  // The unmapped view is chosen from the dropdown, or shown when there is no DTMS at all.
+  const unmappedView = unmappedList.length > 0 && (showUnmapped || !topo.selected);
 
   const flash: Flash = (kind, text) => {
     setNotice({ kind, text });
@@ -381,21 +410,22 @@ export default function PhaseSwapperManager() {
   };
 
   usePolling(async (signal) => {
-    if (!dtmsId) return;
+    if (!unmappedView && !dtmsId) return;
     try {
-      const d = await apiJson<{ devices: DpsLive[] }>(`/api/iot/dps/live${query({ dtmsId })}`, { signal });
+      const d = await apiJson<{ devices: DpsLive[] }>(`/api/iot/dps/live${query(unmappedView ? { unmapped: "true" } : { dtmsId })}`, { signal });
       setDpsLive(d.devices || []);
     } catch (err) {
       if (!isAbortError(err)) flash("error", errorMessage(err, "Failed to load phase swappers"));
     }
-  }, ready ? 3000 : null, `${dtmsId}|${liveTick}`);
+  }, ready ? 3000 : null, `${unmappedView ? "unmapped" : dtmsId}|${liveTick}`);
 
   usePolling(async (signal) => {
     const d = await apiJson<{ firmwares?: FirmwareEntry[] }>("/api/iot/firmware/versions", { signal });
     setFirmwares(d.firmwares || []);
   }, ready ? 60000 : null);
 
-  const unmapped = topo.topology?.unmapped.length || 0;
+  const unmapped = unmappedList.length;
+  const afterChange = () => { topo.reload(); setLiveTick(t => t + 1); };
 
   return (
     <div className="space-y-4 md:space-y-6">
@@ -404,7 +434,18 @@ export default function PhaseSwapperManager() {
           <RefreshCw size={14} /> Refresh
         </button>
       }>
-        <DtmsSelect id="swapper-dtms" dtms={topo.topology?.dtms || []} value={dtmsId} onChange={id => { topo.select(id); setDpsLive([]); }} />
+        <DtmsSelect
+          id="swapper-dtms"
+          dtms={topo.topology?.dtms || []}
+          value={unmappedView ? UNMAPPED : dtmsId}
+          extra={unmapped > 0 ? [{ value: UNMAPPED, label: `Unmapped DPS (${unmapped})` }] : []}
+          onChange={id => {
+            setDpsLive([]);
+            if (id === UNMAPPED) { setShowUnmapped(true); return; }
+            setShowUnmapped(false);
+            topo.select(id);
+          }}
+        />
       </PickerBar>
 
       {notice && (
@@ -414,13 +455,19 @@ export default function PhaseSwapperManager() {
       )}
       {topo.error && <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600">{topo.error}</div>}
 
-      {topo.selected && <DtmsPanel dtms={topo.selected} firmwares={firmwares} flash={flash} />}
+      {unmappedView && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-800">
+          These DPS units are not mapped to a DTMS. You can control them here (phase, OTA, restart, logs). Map each one to its transformer to get its readings next to the DTMS, analytics, suggestions and the optimizer.
+        </div>
+      )}
 
-      {topo.topology && !topo.selected && (
+      {!unmappedView && topo.selected && <DtmsPanel dtms={topo.selected} firmwares={firmwares} flash={flash} />}
+
+      {topo.topology && !topo.selected && !unmappedView && (
         <div className="bg-surface border border-border rounded-xl p-8 text-center text-xs text-slate-400">No DTMS is registered. Add one in Devices.</div>
       )}
 
-      {topo.selected && (
+      {(unmappedView || topo.selected) && (
         dpsLive.length === 0 ? (
           <div className="bg-surface border border-border rounded-xl p-8 text-center text-xs text-slate-400">
             No DPS is mapped to this DTMS. Create or map one in Devices.
@@ -428,15 +475,15 @@ export default function PhaseSwapperManager() {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
             {dpsLive.map(d => (
-              <DpsControl key={d.deviceId} dps={d} firmwares={firmwares} flash={flash} onChanged={() => setLiveTick(t => t + 1)} />
+              <DpsControl key={d.deviceId} dps={d} firmwares={firmwares} flash={flash} onChanged={afterChange} mapTo={unmappedView ? topo.topology?.dtms : undefined} />
             ))}
           </div>
         )
       )}
 
-      {unmapped > 0 && (
+      {unmapped > 0 && !unmappedView && (
         <p className="text-xs text-amber-600">
-          {unmapped} DPS {unmapped === 1 ? "unit is" : "units are"} not mapped to any DTMS and cannot be controlled here. Map them in Devices.
+          {unmapped} DPS {unmapped === 1 ? "unit is" : "units are"} not mapped to any DTMS. Choose &quot;Unmapped DPS&quot; in the dropdown to control {unmapped === 1 ? "it" : "them"}.
         </p>
       )}
     </div>
