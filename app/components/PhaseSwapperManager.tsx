@@ -160,6 +160,62 @@ function DeviceActions({ deviceId, deviceType, firmwareVersion, firmwares, onlin
   );
 }
 
+interface DtmsPhase { voltage: number; current: number; power: number; energy: number; frequency: number; pf: number }
+interface DtmsLatest {
+  timestamp: string;
+  phases: Record<"R" | "Y" | "B", DtmsPhase>;
+  neutralCurrent: number;
+  neutralEstimated?: boolean;
+}
+
+/** Live readings of the selected DTMS, so the swappers can be controlled without leaving this page. */
+function DtmsReadings({ deviceId }: { deviceId: string }) {
+  const [latest, setLatest] = useState<DtmsLatest | null>(null);
+  const [now, setNow] = useState(0);
+  usePolling(async (signal) => {
+    try {
+      const d = await apiJson<Partial<DtmsLatest>>(`/api/iot/latest${query({ device_id: deviceId })}`, { signal });
+      setLatest(d.phases ? (d as DtmsLatest) : null);
+    } catch (err) {
+      if (!isAbortError(err)) setLatest(null);
+    }
+    setNow(Date.now());
+  }, 3000, deviceId);
+
+  if (!latest) return <p className="text-xs text-slate-400 py-2">Waiting for DTMS readings…</p>;
+  const ageS = now ? Math.max(0, Math.round((now - new Date(latest.timestamp).getTime()) / 1000)) : null;
+  const avg = (latest.phases.R.current + latest.phases.Y.current + latest.phases.B.current) / 3;
+  const ratio = avg > 0.5 ? latest.neutralCurrent / avg : 0;
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {(["R", "Y", "B"] as const).map(p => {
+          const d = latest.phases[p];
+          return (
+            <div key={p} className="bg-slate-50 rounded-lg p-3">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="w-6 h-6 rounded-md text-[11px] font-bold text-white flex items-center justify-center" style={{ backgroundColor: PHASE_COLORS[p] }}>{p}</span>
+                <span className="font-mono font-bold text-slate-900 text-sm">{d.current.toFixed(2)} A</span>
+              </div>
+              <p className="text-[11px] text-slate-500 font-mono">{d.voltage.toFixed(1)} V · {(d.power / 1000).toFixed(2)} kW</p>
+              <p className="text-[11px] text-slate-400 font-mono">{d.frequency.toFixed(2)} Hz · PF {d.pf.toFixed(2)}</p>
+            </div>
+          );
+        })}
+        <div className="bg-slate-50 rounded-lg p-3">
+          <div className="flex items-center gap-2 mb-1.5">
+            <span className="w-6 h-6 rounded-md text-[11px] font-bold bg-slate-300 text-slate-900 flex items-center justify-center">N</span>
+            <span className="font-mono font-bold text-slate-900 text-sm">{latest.neutralCurrent.toFixed(2)} A</span>
+            {latest.neutralEstimated && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200" title="Neutral meter not answering; calculated from the phases">est.</span>}
+          </div>
+          <p className="text-[11px] text-slate-500">{ratio < 0.1 ? "Well balanced" : ratio < 0.25 ? "Moderate imbalance" : "Significant imbalance"}</p>
+          <p className="text-[11px] text-slate-400">{ageS === null ? "" : ageS < 5 ? "Updated just now" : `Updated ${ageS}s ago`}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function DtmsPanel({ dtms, firmwares, flash }: { dtms: DtmsNode; firmwares: FirmwareEntry[]; flash: Flash }) {
   const [showHistory, setShowHistory] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -179,6 +235,7 @@ function DtmsPanel({ dtms, firmwares, flash }: { dtms: DtmsNode; firmwares: Firm
           <History size={12} /> Commands
         </button>
       </div>
+      <DtmsReadings deviceId={dtms.deviceId} />
       <DeviceActions
         deviceId={dtms.deviceId}
         deviceType="DTMS"
