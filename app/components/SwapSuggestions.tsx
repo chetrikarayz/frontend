@@ -23,7 +23,7 @@ interface Suggestions {
   transformer: { deviceId: string; name: string; location: string; online: boolean };
   devices: {
     deviceId: string; name: string; swapperId: string | null; movable: boolean; reason?: string;
-    avgLoadA: number | null; homePhase?: Phase | null; rules: Rule[]; swapsPerDay?: number;
+    avgLoadA: number | null; homePhase?: Phase | null; rules: Rule[]; /** The same rules in the DPS's own phase labels, which is what a schedule needs. */ deviceRules?: Rule[]; swapsPerDay?: number;
   }[];
   segments: {
     slot: number; start: string; empty?: boolean; phases: Record<string, Phase>;
@@ -99,12 +99,15 @@ export default function SwapSuggestions() {
 
   const saveSchedule = async (dev: Suggestions["devices"][number]) => {
     if (!dev.swapperId) return;
-    const summary = dev.rules.map(r => `${r.time} → ${r.phase}`).join(", ");
+    const summary = dev.rules.map((r, i) => {
+      const own = dev.deviceRules?.[i]?.phase;
+      return `${r.time} → ${r.phase}${own && own !== r.phase ? ` (DPS label ${own})` : ""}`;
+    }).join(", ");
     if (!window.confirm(`Save this plan as the daily schedule of ${dev.name || dev.deviceId}?\n\n${summary}\n\nIt replaces any schedule the swapper already has and runs automatically every day.`)) return;
     setBusy(dev.deviceId);
     setError("");
     try {
-      await apiJson(`/api/iot/schedules/${seg(dev.swapperId)}`, { method: "PUT", body: { rules: dev.rules.map(r => ({ time: r.time, phase: r.phase, days: [] })), enabled: true } });
+      await apiJson(`/api/iot/schedules/${seg(dev.swapperId)}`, { method: "PUT", body: { rules: (dev.deviceRules ?? dev.rules).map(r => ({ time: r.time, phase: r.phase, days: [] })), enabled: true } });
       flash(`Schedule saved for ${dev.name || dev.deviceId}. Manage it under Schedules.`);
       setReloadKey(k => k + 1);
     } catch (err) {

@@ -3,12 +3,15 @@
 import type { ReactNode } from "react";
 import { AlertTriangle, ArrowRight, Shuffle } from "lucide-react";
 import { PHASE_COLORS, type Phase } from "../lib/devices";
-import type { DpsNode } from "../lib/topology";
+import { describeMap, isCrossed, type DpsNode } from "../lib/topology";
 import { OnlineDot } from "./DevicePickers";
 
 export interface DpsReading {
   timestamp: string;
+  /** The phase in the DPS's own labels. */
   phase: Phase;
+  /** The real transformer phase it is feeding. */
+  actualPhase: Phase;
   voltage: number;
   current: number;
   power: number;
@@ -23,8 +26,12 @@ export interface DpsReading {
 
 export interface DpsSwap {
   at: string;
+  /** Real transformer phases. */
   from: Phase;
   to: Phase;
+  /** The DPS's own labels. */
+  deviceFrom: Phase;
+  deviceTo: Phase;
   source: string;
 }
 
@@ -95,7 +102,9 @@ export function LastSwap({ swap }: { swap: DpsSwap | null }) {
 
 /** Read-only DPS card for the dashboard. `actions` adds controls in the header. */
 export function DpsCard({ dps, actions, children }: { dps: DpsLive; actions?: ReactNode; children?: ReactNode }) {
-  const phase = dps.latest?.phase ?? dps.currentPhase;
+  // The real transformer phase, not the DPS's own label.
+  const phase = dps.latest?.actualPhase ?? dps.actualPhase;
+  const crossed = isCrossed(dps.phaseMap);
   const fault = dps.fault || dps.latest?.fault;
   return (
     <div className={`bg-surface border rounded-xl p-4 shadow-sm flex flex-col gap-3 ${fault ? "border-red-300" : "border-border"}`}>
@@ -115,6 +124,11 @@ export function DpsCard({ dps, actions, children }: { dps: DpsLive; actions?: Re
       {fault && (
         <p className="flex items-center gap-1.5 text-[11px] font-semibold text-red-600 bg-red-50 rounded-md px-2 py-1">
           <AlertTriangle size={12} aria-hidden="true" /> Fault{dps.latest?.faultReason ? `: ${dps.latest.faultReason}` : ""}
+        </p>
+      )}
+      {crossed && (
+        <p className="text-[11px] text-slate-500 bg-slate-50 rounded-md px-2 py-1" title="The DPS names its phases after its own terminals. This map says which transformer phase each one is wired to.">
+          Wired crossed: device {describeMap(dps.phaseMap)}. Showing real phases.
         </p>
       )}
       <DpsReadings reading={dps.latest} />

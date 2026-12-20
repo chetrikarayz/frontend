@@ -10,9 +10,10 @@ import { AlertTriangle, CheckCircle, Clock, Download, History, RefreshCw, Rotate
 import { apiJson, errorMessage, isAbortError, query, seg } from "../lib/api";
 import { usePolling, useSession, useTimeoutCleanup } from "../lib/hooks";
 import { PHASES, PHASE_COLORS, type Phase } from "../lib/devices";
-import { deviceLabel, useTopology, type DtmsNode } from "../lib/topology";
+import { deviceLabel, isCrossed, MAIN_PHASES, useTopology, type DtmsNode } from "../lib/topology";
 import { DtmsSelect, OnlineDot, PickerBar } from "./DevicePickers";
 import { DpsCard, type DpsLive } from "./DpsCards";
+import WiringPanel from "./WiringPanel";
 
 type HardwareType = "DTMS" | "DPS";
 
@@ -255,7 +256,9 @@ function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwa
   const [delay, setDelay] = useState<number | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
-  const phase = dps.latest?.phase ?? dps.currentPhase;
+  // Real transformer phase. The buttons below are real phases too; the server
+  // translates them to the DPS's own labels (phaseBasis: "actual").
+  const phase = dps.latest?.actualPhase ?? dps.actualPhase;
   const fault = dps.fault || dps.latest?.fault;
   const canControl = !!dps.swapperId;
 
@@ -274,9 +277,11 @@ function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwa
   };
 
   const swap = (target: Phase) => {
-    const what = target === "NONE" ? "turn ALL phases OFF" : `move the load from ${phase} to ${target}-phase`;
+    const own = (real: Phase) => MAIN_PHASES.find(p => dps.phaseMap[p] === real) ?? real;
+    const labels = isCrossed(dps.phaseMap) && target !== "NONE" && phase !== "NONE" ? ` (the DPS's own labels: ${own(phase)} → ${own(target)})` : "";
+    const what = target === "NONE" ? "turn ALL phases OFF" : `move the load from ${phase} to ${target}-phase${labels}`;
     if (!window.confirm(`${dps.name || dps.deviceId}: ${what}?\n\nThe load is disconnected for ${dps.switchDelay} ms during the switch.${dps.online ? "" : "\n\nThe device is offline; the swap waits until it reconnects."}`)) return;
-    run(() => apiJson(`/api/iot/phase-swappers/${seg(dps.swapperId!)}/swap`, { method: "PUT", body: { phase: target } }), "Swap queued", "Swap failed");
+    run(() => apiJson(`/api/iot/phase-swappers/${seg(dps.swapperId!)}/swap`, { method: "PUT", body: { phase: target, phaseBasis: "actual" } }), "Swap queued", "Swap failed");
   };
 
   return (
@@ -342,6 +347,7 @@ function DpsControl({ dps, firmwares, flash, onChanged }: { dps: DpsLive; firmwa
               </>
             )}
           </div>
+          <WiringPanel dps={dps} flash={flash} onChanged={onChanged} />
           <DeviceActions
             deviceId={dps.deviceId}
             deviceType="DPS"

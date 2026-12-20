@@ -49,7 +49,7 @@ interface Evaluation {
       trend5: Triple; trend10: Triple; ratedA: number | null; limitA: number | null;
     };
     swappers: {
-      deviceId: string; name: string; swapperId: string | null; phase: Phase; loadA: number | null; trend5: number | null; trend10: number | null;
+      deviceId: string; name: string; swapperId: string | null; phase: Phase; devicePhase: Phase; loadA: number | null; trend5: number | null; trend10: number | null;
       forecast: Record<H, number> | null; ageS: number | null; syncS: number | null; lastSwitchAt: string | null; minutesSinceSwitch: number | null;
       switches24h: number; ratedCurrentA: number | null; feedbackOk: boolean; mappingOk: boolean; online: boolean; known: boolean; eligible: boolean; reasons: string[];
     }[];
@@ -428,7 +428,10 @@ export default function OptimizerPanel() {
                         {ev.inputs.swappers.map(s => (
                           <tr key={s.deviceId} className="align-top">
                             <td className="px-4 py-2"><span className="font-bold text-slate-900">{s.name || s.deviceId}</span><span className="block text-[10px] text-slate-400 font-mono">{s.deviceId}{s.ageS !== null ? ` · ${s.ageS} s ago` : ""}</span></td>
-                            <td className="px-2 py-2"><PhaseBadge phase={s.phase} size="sm" /></td>
+                            <td className="px-2 py-2">
+                              <PhaseBadge phase={s.phase} size="sm" />
+                              {s.devicePhase !== s.phase && <span className="block text-[10px] text-slate-400 mt-0.5" title="The DPS's own label for this phase">DPS: {s.devicePhase === "NONE" ? "OFF" : s.devicePhase}</span>}
+                            </td>
                             <td className="px-2 py-2 text-right font-mono">{s.loadA === null ? "—" : `${n(s.loadA, 2)} A`}</td>
                             <td className="px-2 py-2 text-right font-mono">{s.forecast ? `${n(s.forecast["5"])} / ${n(s.forecast["10"])}` : "—"}</td>
                             <td className="px-2 py-2 text-slate-500">{s.minutesSinceSwitch === null ? "never" : `${s.minutesSinceSwitch} min ago`}</td>

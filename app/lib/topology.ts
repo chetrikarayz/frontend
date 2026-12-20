@@ -19,7 +19,13 @@ export interface DpsNode {
   online: boolean;
   lastSeen: string | null;
   firmwareVersion: string;
+  /** The phase in the DPS's own labels (what it reports and what commands use). */
   currentPhase: Phase;
+  /** The real transformer phase it is feeding, from the wiring map. Show this one. */
+  actualPhase: Phase;
+  /** Wiring: the DPS's own phase label -> the real transformer phase it is connected to. */
+  phaseMap: Record<MainPhase, MainPhase>;
+  /** A real transformer phase. */
   homePhase: MainPhase | null;
   status: "active" | "inactive" | "fault";
   fault: boolean;
@@ -45,6 +51,15 @@ export interface Topology {
   dtms: DtmsNode[];
   unmapped: DpsNode[];
 }
+
+export const IDENTITY_MAP: Record<MainPhase, MainPhase> = { R: "R", Y: "Y", B: "B" };
+export const MAIN_PHASES: MainPhase[] = ["R", "Y", "B"];
+
+/** True when the DPS is wired to the transformer phases in a different order than its labels. */
+export const isCrossed = (map: Record<MainPhase, MainPhase>) => MAIN_PHASES.some(p => map[p] !== p);
+
+/** "R→Y, Y→B, B→R" */
+export const describeMap = (map: Record<MainPhase, MainPhase>) => MAIN_PHASES.map(p => `${p}→${map[p]}`).join(", ");
 
 export const deviceLabel = (d: { deviceId: string; name?: string }) =>
   d.name && d.name !== d.deviceId ? `${d.name} (${d.deviceId})` : d.deviceId;

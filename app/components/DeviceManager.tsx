@@ -8,7 +8,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Monitor, Radio, WifiOff, RefreshCw, AlertTriangle, ChevronDown, ChevronRight, Plus, Pencil, History, CheckCircle, XCircle, X } from "lucide-react";
 import { apiJson, errorMessage, query, seg } from "../lib/api";
 import { usePolling, useTimeoutCleanup } from "../lib/hooks";
-import { deviceLabel, type MainPhase, type Topology } from "../lib/topology";
+import { describeMap, deviceLabel, IDENTITY_MAP, isCrossed, type MainPhase, type Topology } from "../lib/topology";
 import { PhaseBadge } from "./DpsCards";
 
 type HardwareType = "DTMS" | "DPS";
@@ -49,7 +49,7 @@ interface UpdateLogEntry {
   finishedAt: string | null;
 }
 
-interface DpsExtra { homePhase: MainPhase | null; loadType: string; swapperId: string | null; currentPhase: string; ratedCurrentA: number | null }
+interface DpsExtra { homePhase: MainPhase | null; loadType: string; swapperId: string | null; currentPhase: string; actualPhase: string; phaseMap: Record<MainPhase, MainPhase>; ratedCurrentA: number | null }
 
 interface FormState {
   mode: "create" | "edit";
@@ -194,7 +194,7 @@ export default function DeviceManager() {
       setDevices(d.devices || []);
       const map = new Map<string, DpsExtra>();
       for (const p of [...t.dtms.flatMap(x => x.dps), ...t.unmapped]) {
-        map.set(p.deviceId, { homePhase: p.homePhase, loadType: p.loadType, swapperId: p.swapperId, currentPhase: p.currentPhase, ratedCurrentA: p.ratedCurrentA ?? null });
+        map.set(p.deviceId, { homePhase: p.homePhase, loadType: p.loadType, swapperId: p.swapperId, currentPhase: p.currentPhase, actualPhase: p.actualPhase, phaseMap: p.phaseMap ?? IDENTITY_MAP, ratedCurrentA: p.ratedCurrentA ?? null });
       }
       setExtras(map);
       setError(e => (e.startsWith("Failed to load") ? "" : e));
@@ -504,7 +504,8 @@ export default function DeviceManager() {
                                 {d.deviceType === "DPS" ? (
                                   <>
                                     <Detail label="Current phase" value={<PhaseBadge phase={(x?.currentPhase || "NONE") as "R"} size="sm" />} />
-                                    <Detail label="Home phase" value={x?.homePhase || "—"} />
+                                    <Detail label="Home phase (real)" value={x?.homePhase || "—"} />
+                                    <Detail label="Wiring" value={x && isCrossed(x.phaseMap) ? `crossed: ${describeMap(x.phaseMap)}` : "standard"} />
                                     <Detail label="Load type" value={x?.loadType || "—"} />
                                     <Detail label="Rated current" value={x?.ratedCurrentA ? `${x.ratedCurrentA} A` : "not set"} />
                                     <Detail label="DTMS" value={d.dtmsId ? nameOf(d.dtmsId) : "not mapped"} />
