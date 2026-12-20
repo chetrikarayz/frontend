@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Upload, Package, History, RefreshCw, CheckCircle, XCircle, AlertTriangle } from "lucide-react";
-import { apiJson, errorMessage, query, seg } from "../lib/api";
+import { Upload, Package, RefreshCw, XCircle, AlertTriangle } from "lucide-react";
+import { apiJson, errorMessage, seg } from "../lib/api";
 import { usePolling } from "../lib/hooks";
 
 type HardwareType = "DTMS" | "DPS";
@@ -15,21 +15,10 @@ interface FirmwareEntry {
   filename: string;
   size: number;
   sha256?: string;
-  isLatest: boolean;
   changelog: string;
   minDeviceVersion: string;
   createdAt: string;
   createdBy: string;
-}
-
-interface OTAEvent {
-  _id?: string;
-  deviceId: string;
-  fromVersion: string;
-  toVersion: string;
-  status: "success" | "failed" | "in_progress" | "downloading";
-  detail: string;
-  timestamp: string;
 }
 
 const SEMVER_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
@@ -46,9 +35,8 @@ function fileToBase64(file: File): Promise<string> {
 
 export default function FirmwareManager() {
   const [firmwares, setFirmwares] = useState<FirmwareEntry[]>([]);
-  const [otaEvents, setOtaEvents] = useState<OTAEvent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [eventsLoading, setEventsLoading] = useState(true);
+  const [typeFilter, setTypeFilter] = useState<"all" | HardwareType>("all");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showUpload, setShowUpload] = useState(false);
@@ -76,19 +64,9 @@ export default function FirmwareManager() {
     }
   };
 
-  const fetchOTAEvents = async (signal?: AbortSignal) => {
-    try {
-      const d = await apiJson<{ events?: OTAEvent[] }>(`/api/iot/firmware/ota-events${query({ limit: 30 })}`, { signal });
-      setOtaEvents(d.events || []);
-    } catch (err) {
-      setError(errorMessage(err, "Failed to load OTA history"));
-    } finally {
-      setEventsLoading(false);
-    }
-  };
-
   usePolling(fetchFirmwares, 60000);
-  usePolling(fetchOTAEvents, 15000);
+
+  const shown = firmwares.filter(fw => typeFilter === "all" || fw.deviceType === typeFilter);
 
   const versionError = fwVersion.trim() && !SEMVER_RE.test(fwVersion.trim())
     ? "Use MAJOR.MINOR.PATCH, e.g. 2.3.0" : "";
@@ -144,25 +122,36 @@ export default function FirmwareManager() {
 
   const formatBytes = (b: number) => (b / 1024).toFixed(1) + " KB";
 
-  const statusIcon = (s: string) => {
-    switch (s) {
-      case "success": return <CheckCircle size={14} className="text-green-500" />;
-      case "failed": return <XCircle size={14} className="text-red-500" />;
-      case "in_progress":
-      case "downloading": return <RefreshCw size={14} className="text-amber-500 animate-spin" />;
-      default: return <AlertTriangle size={14} className="text-slate-400" />;
-    }
-  };
-
   return (
     <div className="space-y-6">
+      <div role="note" className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex items-start gap-2">
+        <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+        <span>
+          Firmware is only stored here. Devices never install updates automatically: send an OTA with a chosen version
+          to one device from <strong>Phase Swappers</strong>. Results are in <strong>Devices → Firmware update log</strong>.
+        </span>
+      </div>
+
       {/* Firmware Versions */}
       <div className="bg-surface border border-border rounded-xl shadow-sm">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <Package size={16} className="text-primary" />
-            <h3 className="text-sm font-bold text-slate-900">Firmware Versions</h3>
-            <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">{firmwares.length} versions</span>
+            <h3 className="text-sm font-bold text-slate-900">Stored Firmware</h3>
+            <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">{shown.length} versions</span>
+          </div>
+          <div role="radiogroup" aria-label="Hardware type" className="flex gap-1 ml-auto">
+            {(["all", "DTMS", "DPS"] as const).map(t => (
+              <button
+                key={t}
+                role="radio"
+                aria-checked={typeFilter === t}
+                onClick={() => setTypeFilter(t)}
+                className={`text-xs font-bold px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${typeFilter === t ? "bg-primary text-white" : "text-slate-500 hover:bg-slate-100"}`}
+              >
+                {t === "all" ? "All" : t}
+              </button>
+            ))}
           </div>
           <button
             onClick={() => setShowUpload(!showUpload)}
@@ -274,8 +263,8 @@ export default function FirmwareManager() {
 
         {loading ? (
           <div className="p-8 text-center text-xs text-slate-400">Loading firmware versions...</div>
-        ) : firmwares.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400">No firmware versions uploaded. Click &quot;Upload New&quot; to add one.</div>
+        ) : shown.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">No firmware stored{typeFilter === "all" ? "" : ` for ${typeFilter}`}. Click &quot;Upload New&quot; to add one.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -286,14 +275,14 @@ export default function FirmwareManager() {
                   <th className="text-left px-4 py-3">Channel</th>
                   <th className="text-left px-4 py-3">Size</th>
                   <th className="text-left px-4 py-3">SHA256</th>
-                  <th className="text-left px-4 py-3">Status</th>
+                  <th className="text-left px-4 py-3">Min device</th>
                   <th className="text-left px-4 py-3">Changelog</th>
                   <th className="text-left px-4 py-3">Uploaded</th>
                   <th className="text-right px-5 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {firmwares.map(fw => (
+                {shown.map(fw => (
                   <tr key={fw._id || `${fw.deviceType}-${fw.version}`} className="hover:bg-slate-50 transition-colors">
                     <td className="px-5 py-3 font-bold text-slate-900 font-mono">v{fw.version}</td>
                     <td className="px-4 py-3 text-slate-600 font-bold">{fw.deviceType || <span className="text-slate-400 font-normal">untyped</span>}</td>
@@ -308,15 +297,7 @@ export default function FirmwareManager() {
                     </td>
                     <td className="px-4 py-3 text-slate-600 font-mono">{formatBytes(fw.size)}</td>
                     <td className="px-4 py-3 text-slate-400 font-mono text-[10px] max-w-[120px] truncate" title={fw.sha256}>{fw.sha256 ? `${fw.sha256.substring(0, 16)}…` : "—"}</td>
-                    <td className="px-4 py-3">
-                      {fw.isLatest ? (
-                        <span className="inline-flex items-center gap-1 text-green-600 font-bold">
-                          <CheckCircle size={12} /> Latest
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Archived</span>
-                      )}
-                    </td>
+                    <td className="px-4 py-3 text-slate-500 font-mono">{fw.minDeviceVersion && fw.minDeviceVersion !== "0.0.0" ? `v${fw.minDeviceVersion}` : "—"}</td>
                     <td className="px-4 py-3 text-slate-500 max-w-[180px] truncate">{fw.changelog || "—"}</td>
                     <td className="px-4 py-3 text-slate-500">{new Date(fw.createdAt).toLocaleDateString()}</td>
                     <td className="px-5 py-3 text-right">
@@ -337,55 +318,6 @@ export default function FirmwareManager() {
         )}
       </div>
 
-      {/* OTA Event History */}
-      <div className="bg-surface border border-border rounded-xl shadow-sm">
-        <div className="flex items-center gap-2 px-5 py-4 border-b border-border">
-          <History size={16} className="text-primary" />
-          <h3 className="text-sm font-bold text-slate-900">OTA Update History</h3>
-          <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">{otaEvents.length} events</span>
-          <button onClick={() => fetchOTAEvents()} aria-label="Refresh OTA history" className="ml-auto text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer">
-            <RefreshCw size={14} />
-          </button>
-        </div>
-
-        {eventsLoading ? (
-          <div className="p-8 text-center text-xs text-slate-400">Loading OTA events...</div>
-        ) : otaEvents.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400">No OTA update events recorded yet.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="text-left px-5 py-3">Device ID</th>
-                  <th className="text-left px-4 py-3">From</th>
-                  <th className="text-left px-4 py-3">To</th>
-                  <th className="text-left px-4 py-3">Status</th>
-                  <th className="text-left px-4 py-3">Detail</th>
-                  <th className="text-left px-4 py-3">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {otaEvents.map((ev, i) => (
-                  <tr key={ev._id || i} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-3 font-mono text-slate-900 font-medium">{ev.deviceId.substring(0, 12)}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600">v{ev.fromVersion}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600">{ev.toVersion ? `v${ev.toVersion}` : "—"}</td>
-                    <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1">
-                        {statusIcon(ev.status)}
-                        <span className="capitalize">{ev.status === "in_progress" ? "In Progress" : ev.status}</span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-500 max-w-[200px] truncate">{ev.detail || "—"}</td>
-                    <td className="px-4 py-3 text-slate-500">{new Date(ev.timestamp).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

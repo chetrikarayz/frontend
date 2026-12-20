@@ -166,11 +166,28 @@ Examples:
 
 The nav structure is consistent across pages:
 
-- System Dashboard
-- Telemetry Logs
-- Phase Swappers
-- Devices
-- Firmware
+- Monitor: Grid Dashboard, Telemetry Logs, Analytics
+- Control: Phase Swappers, Automation
+- Fleet: Devices, Firmware, Bench Test
+
+Every monitoring and control page starts from a DTMS picker (`useTopology` in
+[app/lib/topology.ts](../app/lib/topology.ts), first online DTMS selected by default) and works
+with the DPS units mapped to it:
+
+- **Grid Dashboard**: DTMS phase cards, then a card per mapped DPS (single-phase readings,
+  current phase, last swap), then the charts.
+- **Telemetry Logs**: DTMS and DPS dropdowns; a DPS has its own columns and CSV (phase, swap
+  from/to/source, fault, feedback).
+- **Analytics**: swap benefit per 30-minute segment for one day (48 segments) with a printable
+  report and CSV, plus the before/after trial report.
+- **Phase Swappers**: control of the DTMS and each DPS: phase, switch delay, clear fault,
+  restart, time sync, energy reset, clear logs and OTA to a chosen version, with command history.
+- **Automation**: swap suggestions from history (apply now or save as a schedule), live
+  balance, and schedules. The header bell shows the swaps due now and open grid alerts.
+- **Devices**: status and details, create/edit DTMS and DPS, DPS-to-DTMS mapping and home
+  phase, firmware update log. **Firmware** only stores binaries; nothing updates automatically.
+
+`/admin/balance` and `/admin/report` redirect to Automation and Analytics.
 
 This keeps the admin experience consistent and easier to navigate for operations staff.
 

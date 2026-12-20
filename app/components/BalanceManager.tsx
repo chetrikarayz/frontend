@@ -273,7 +273,7 @@ function TransformerCard({ t, onApply, busy, onChanged }: { t: Transformer; onAp
         <div>
           <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-semibold mb-2">Swappers on this transformer · {t.swappers.length}</p>
           {t.swappers.length === 0 ? (
-            <p className="text-xs text-slate-500">Map swappers to {t.dtmsId} on the Phase Swappers page, or below.</p>
+            <p className="text-xs text-slate-500">Map swappers to {t.dtmsId} in Devices, or below.</p>
           ) : (
             <ul className="divide-y divide-border rounded-xl ring-1 ring-inset ring-slate-200 overflow-hidden">
               {t.swappers.map(m => (

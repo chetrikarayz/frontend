@@ -1,13 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { Scale } from "lucide-react";
-import AdminShell from "../../components/AdminShell";
-import BalanceManager from "../../components/BalanceManager";
-
+// Load balancing moved into Automation ("Live balance" tab).
 export default function BalancePage() {
-  return (
-    <AdminShell title="Load Balancing" icon={Scale}>
-      {() => <BalanceManager />}
-    </AdminShell>
-  );
+  redirect("/admin/automation");
 }

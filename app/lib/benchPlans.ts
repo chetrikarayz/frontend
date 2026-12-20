@@ -168,7 +168,7 @@ const otaStep = (deviceLabel: string, channelHint: string): StepDef => ({
   kind: "manual",
   instructions: [
     `Upload a new ${deviceLabel} build (higher FW_VERSION) on the ${channelHint} channel under Firmware.`,
-    "Send it from Devices > Remote Command > OTA update with {\"version\":\"x.y.z\"}. Confirm the device reboots and reports the new version.",
+    "Send it from Phase Swappers: pick the device's DTMS, choose the version and press Send OTA. Confirm the device reboots and reports the new version.",
     "Rollback check: flash a build whose API_SERVER points nowhere, wait 30 minutes, and confirm the device returns to the previous version by itself.",
   ],
 });

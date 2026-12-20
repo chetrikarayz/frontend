@@ -6,7 +6,7 @@ import PhaseSwapperManager from "../../components/PhaseSwapperManager";
 
 export default function PhaseSwappersPage() {
   return (
-    <AdminShell title="Phase Swapper Management" icon={Shuffle}>
+    <AdminShell title="Phase Swapper Control" icon={Shuffle}>
       {() => <PhaseSwapperManager />}
     </AdminShell>
   );

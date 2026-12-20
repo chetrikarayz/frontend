@@ -1,13 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { FileBarChart } from "lucide-react";
-import AdminShell from "../../components/AdminShell";
-import TrialReport from "../../components/TrialReport";
-
+// The trial report moved into Analytics ("Before / after report" tab).
 export default function ReportPage() {
-  return (
-    <AdminShell title="Trial Report" icon={FileBarChart}>
-      {() => <TrialReport />}
-    </AdminShell>
-  );
+  redirect("/admin/analytics");
 }

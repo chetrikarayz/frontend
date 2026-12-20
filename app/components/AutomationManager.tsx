@@ -465,7 +465,7 @@ export default function AutomationManager() {
         <div className="glass rounded-2xl p-10 text-center text-xs text-slate-500" role="status">Loading schedules…</div>
       ) : swappers.length === 0 ? (
         <div className="glass rounded-2xl p-10 text-center text-sm text-slate-500">
-          No phase swappers registered yet. Register one under Phase Swappers to automate it.
+          No phase swappers registered yet. Register a DPS under Devices to automate it.
         </div>
       ) : (
         <div className="space-y-5">

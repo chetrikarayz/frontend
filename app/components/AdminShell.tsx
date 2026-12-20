@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, LayoutDashboard, FileText, Shuffle, Cpu, Monitor, Menu, X, CalendarClock, FlaskConical, Scale, FileBarChart, type LucideIcon } from "lucide-react";
+import { LogOut, LayoutDashboard, FileText, Shuffle, Cpu, Monitor, Menu, X, CalendarClock, FlaskConical, BarChart3, type LucideIcon } from "lucide-react";
 import { clearSession, type Session } from "../lib/api";
 import { useSession } from "../lib/hooks";
 import { LogoMark, Wordmark } from "./Logo";
+import NotificationBell from "./NotificationBell";
 
 const NAV: { section: string; items: { href: string; label: string; icon: LucideIcon }[] }[] = [
   {
@@ -14,13 +15,12 @@ const NAV: { section: string; items: { href: string; label: string; icon: Lucide
     items: [
       { href: "/admin/dashboard", label: "Grid Dashboard", icon: LayoutDashboard },
       { href: "/admin/logs", label: "Telemetry Logs", icon: FileText },
-      { href: "/admin/report", label: "Trial Report", icon: FileBarChart },
+      { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
     ],
   },
   {
     section: "Control",
     items: [
-      { href: "/admin/balance", label: "Load Balancing", icon: Scale },
       { href: "/admin/phase-swappers", label: "Phase Swappers", icon: Shuffle },
       { href: "/admin/automation", label: "Automation", icon: CalendarClock },
     ],
@@ -188,6 +188,7 @@ export default function AdminShell({ title, icon: Icon, headerExtra, sidebarExtr
           </div>
           <div className="flex items-center gap-2 md:gap-3 text-xs md:text-sm flex-shrink-0">
             {headerExtra}
+            <NotificationBell />
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 px-2.5 py-1 rounded-full border hairline">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse-soft" aria-hidden="true" />
               Times in IST

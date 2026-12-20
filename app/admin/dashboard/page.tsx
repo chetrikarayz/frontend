@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { FileText, RefreshCw, Radio, Zap, ChevronLeft, ChevronRight, LayoutDashboard } from "lucide-react";
+import { FileText, RefreshCw, Radio, Zap, ChevronLeft, ChevronRight, LayoutDashboard, Shuffle } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import AdminShell from "../../components/AdminShell";
 import DangerDialog from "../../components/DangerDialog";
+import { DtmsSelect, PickerBar } from "../../components/DevicePickers";
+import { DpsCard, type DpsLive } from "../../components/DpsCards";
 import { apiJson, downloadFile, errorMessage, isAbortError, query } from "../../lib/api";
 import { usePolling, useSession, useTimeoutCleanup } from "../../lib/hooks";
-import { normalizeDeviceList, PHASE_COLORS, type DeviceInfo } from "../../lib/devices";
+import { PHASE_COLORS } from "../../lib/devices";
+import { useTopology } from "../../lib/topology";
 
 interface PhaseData {
   voltage: number;
@@ -141,7 +144,7 @@ function PhaseChart({ title, subtitle, data, domain }: {
         <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
       </div>
       <div className="h-48 md:h-64 text-xs font-mono">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
           <AreaChart data={data}>
             <defs>
               {(["R", "Y", "B"] as const).map(p => (
@@ -188,8 +191,9 @@ export default function AdminDashboard() {
   const [hasTried, setHasTried] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [now, setNow] = useState(0);
-  const [deviceList, setDeviceList] = useState<DeviceInfo[]>([]);
-  const [selectedDevice, setSelectedDevice] = useState("");
+  const topo = useTopology(ready);
+  const selectedDevice = topo.selectedId;
+  const [dpsLive, setDpsLive] = useState<DpsLive[]>([]);
   const [mockMode, setMockMode] = useState(false);
   const [espConnected, setEspConnected] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -205,14 +209,16 @@ export default function AdminDashboard() {
     later(() => setNotice(null), 5000);
   };
 
-  // Device list: once on load and every 30 s. It no longer refetches every
-  // time the selection changes.
+  // Every DPS mapped to the selected DTMS, refreshed every 3 s.
   usePolling(async (signal) => {
-    const d = await apiJson<{ devices?: unknown[]; activeDevices?: unknown[] }>("/api/iot/active-devices", { signal });
-    const devices = normalizeDeviceList(d.devices || d.activeDevices || []);
-    setDeviceList(devices);
-    setSelectedDevice(cur => cur || devices[0]?.deviceId || "");
-  }, ready ? 30000 : null);
+    if (!selectedDevice) return;
+    try {
+      const d = await apiJson<{ devices: DpsLive[] }>(`/api/iot/dps/live${query({ dtmsId: selectedDevice })}`, { signal });
+      setDpsLive(d.devices || []);
+    } catch (err) {
+      if (!isAbortError(err)) setDpsLive([]);
+    }
+  }, ready ? 3000 : null, selectedDevice);
 
   // Latest reading every 1.5 s for the selected device. Polling restarts (and
   // aborts the in-flight request) when the device changes.
@@ -296,9 +302,10 @@ export default function AdminDashboard() {
   };
 
   const selectDevice = (id: string) => {
-    setSelectedDevice(id);
+    topo.select(id);
     setLatest(null);
     setHistory([]);
+    setDpsLive([]);
     setHasTried(false);
   };
 
@@ -391,22 +398,9 @@ export default function AdminDashboard() {
     >
       {() => (
         <div className="space-y-4 md:space-y-6">
-          {/* Device Selector Bar */}
-          <div className="bg-surface border border-border rounded-xl px-4 md:px-5 py-3 shadow-sm flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <label htmlFor="dashboard-device" className="text-xs font-bold text-slate-500 uppercase tracking-wider">Device</label>
-              <select
-                id="dashboard-device"
-                value={selectedDevice}
-                onChange={(e) => selectDevice(e.target.value)}
-                className="text-xs md:text-sm font-bold bg-slate-50 border border-border px-2 md:px-3 py-1.5 rounded-lg text-slate-900 cursor-pointer outline-none hover:bg-slate-100 transition-colors focus:ring-2 focus:ring-primary/20 focus:border-primary font-mono"
-              >
-                {deviceList.length === 0 && <option value="">No devices yet</option>}
-                {deviceList.map((s) => (
-                  <option key={s.deviceId} value={s.deviceId}>{s.name ? `${s.name} (${s.deviceId})` : s.deviceId}</option>
-                ))}
-              </select>
-            </div>
+          {/* DTMS selector: the first online DTMS is selected by default */}
+          <PickerBar>
+            <DtmsSelect id="dashboard-device" dtms={topo.topology?.dtms || []} value={selectedDevice} onChange={selectDevice} />
             <div className="flex items-center gap-3 text-xs flex-wrap" aria-live="polite">
               <span className={`inline-flex items-center gap-1.5 font-medium ${espConnected ? "text-green-600" : "text-red-500"}`}>
                 <Radio size={12} strokeWidth={2} aria-hidden="true" />
@@ -418,7 +412,11 @@ export default function AdminDashboard() {
               </span>
               {connected && <span className="text-slate-400 font-medium">Updated {ago}</span>}
             </div>
-          </div>
+          </PickerBar>
+
+          {topo.error && (
+            <div role="alert" className="p-3 rounded-lg text-xs border bg-red-50 border-red-200 text-red-600">{topo.error}</div>
+          )}
 
           {notice && (
             <div
@@ -436,23 +434,46 @@ export default function AdminDashboard() {
           ) : !latest ? (
             <div className="bg-surface border border-border p-6 md:p-10 text-center rounded-xl">
               <p className="text-slate-500 text-sm">
-                {selectedDevice ? `Waiting for sensor data from device ${selectedDevice}...` : "No device has sent data yet."}
+                {selectedDevice ? `Waiting for sensor data from DTMS ${selectedDevice}...` : "No DTMS is registered yet."}
               </p>
               <p className="text-xs text-slate-500 mt-2">Ensure the device or mock data generator is running.</p>
             </div>
           ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <PhaseCard label="R-Phase" data={latest.phases.R} color={PHASE_COLORS.R} icon="R" />
-                <PhaseCard label="Y-Phase" data={latest.phases.Y} color={PHASE_COLORS.Y} icon="Y" />
-                <PhaseCard label="B-Phase" data={latest.phases.B} color={PHASE_COLORS.B} icon="B" />
-                <NeutralCard
-                  current={latest.neutralCurrent}
-                  estimated={latest.neutralEstimated === true}
-                  avgPhaseA={(latest.phases.R.current + latest.phases.Y.current + latest.phases.B.current) / 3}
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+              <PhaseCard label="R-Phase" data={latest.phases.R} color={PHASE_COLORS.R} icon="R" />
+              <PhaseCard label="Y-Phase" data={latest.phases.Y} color={PHASE_COLORS.Y} icon="Y" />
+              <PhaseCard label="B-Phase" data={latest.phases.B} color={PHASE_COLORS.B} icon="B" />
+              <NeutralCard
+                current={latest.neutralCurrent}
+                estimated={latest.neutralEstimated === true}
+                avgPhaseA={(latest.phases.R.current + latest.phases.Y.current + latest.phases.B.current) / 3}
+              />
+            </div>
+          )}
 
+          {selectedDevice && (
+            <section aria-labelledby="dps-heading" className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Shuffle size={16} className="text-primary" aria-hidden="true" />
+                <h2 id="dps-heading" className="text-sm font-bold text-slate-900">Phase swappers on this transformer</h2>
+                <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-full">
+                  {dpsLive.filter(d => d.online).length} of {dpsLive.length} online
+                </span>
+              </div>
+              {dpsLive.length === 0 ? (
+                <div className="bg-surface border border-border p-6 text-center rounded-xl text-xs text-slate-400">
+                  No DPS is mapped to this DTMS. Map one in Devices.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 md:gap-4">
+                  {dpsLive.map(d => <DpsCard key={d.deviceId} dps={d} />)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {latest && (
+            <>
               {history.length > 1 && (
                 <>
                   <div className="flex items-center justify-between bg-surface border border-border rounded-xl px-4 py-3 shadow-sm">

@@ -120,7 +120,7 @@ function HourlyCurrents({ period, ratedA }: { period: Period; ratedA: number | n
   const data = (period.hourly || []).map(h => ({ hour: `${String(h.hour).padStart(2, "0")}:00`, R: h.R, Y: h.Y, B: h.B }));
   return (
     <div className="h-56 text-xs font-mono">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
         <LineChart data={data}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" vertical={false} />
           <XAxis dataKey="hour" stroke="#66758d" tickLine={false} axisLine={false} interval={2} />
@@ -144,7 +144,7 @@ function HourlyImbalance({ periods }: { periods: Period[] }) {
   const colors: Record<string, string> = { period: "#ff6b1f", before: "#94a3b8", after: "#16a34a" };
   return (
     <div className="h-48 text-xs font-mono">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
         <LineChart data={data}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" vertical={false} />
           <XAxis dataKey="hour" stroke="#66758d" tickLine={false} axisLine={false} interval={2} />
@@ -337,7 +337,7 @@ export default function TrialReport() {
             </h2>
             <p className="text-xs text-slate-500">
               {t.location && <>{t.location} · </>}
-              {t.ratedKva ? <>{t.ratedKva} kVA, {t.ratedA} A per phase at {t.lineVoltage} V</> : <span className="text-amber-600">kVA rating not set: set it on the Load Balancing page to see loading</span>}
+              {t.ratedKva ? <>{t.ratedKva} kVA, {t.ratedA} A per phase at {t.lineVoltage} V</> : <span className="text-amber-600">kVA rating not set: set it in Devices to see loading</span>}
               {" · "}{t.swappers.length} swapper{t.swappers.length === 1 ? "" : "s"} mapped
             </p>
             <p className="text-xs text-slate-500">
