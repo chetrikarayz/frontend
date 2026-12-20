@@ -89,7 +89,7 @@ export default function NotificationBell() {
           <div className="px-4 py-3 border-b border-border flex items-center">
             <h2 className="text-sm font-bold text-slate-900">Notifications</h2>
             <Link href="/admin/automation" onClick={() => setOpen(false)} className="ml-auto text-xs font-bold text-primary hover:underline">
-              Swap suggestions
+              Live optimizer
             </Link>
           </div>
           {visible.length === 0 ? (

@@ -4,17 +4,17 @@ import { useState } from "react";
 import { CalendarClock } from "lucide-react";
 import AdminShell from "../../components/AdminShell";
 import AutomationManager from "../../components/AutomationManager";
-import BalanceManager from "../../components/BalanceManager";
+import OptimizerPanel from "../../components/OptimizerPanel";
 import SwapSuggestions from "../../components/SwapSuggestions";
 
 const TABS = [
-  { key: "suggestions", label: "Swap suggestions" },
-  { key: "live", label: "Live balance" },
+  { key: "live", label: "Live optimizer" },
+  { key: "suggestions", label: "Daily plan (history)" },
   { key: "schedules", label: "Schedules" },
 ] as const;
 
 export default function AutomationPage() {
-  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("suggestions");
+  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("live");
   return (
     <AdminShell title="Swapper Automation" icon={CalendarClock}>
       {() => (
@@ -32,8 +32,8 @@ export default function AutomationPage() {
               </button>
             ))}
           </div>
+          {tab === "live" && <OptimizerPanel />}
           {tab === "suggestions" && <SwapSuggestions />}
-          {tab === "live" && <BalanceManager />}
           {tab === "schedules" && <AutomationManager />}
         </div>
       )}

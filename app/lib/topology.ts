@@ -25,6 +25,7 @@ export interface DpsNode {
   fault: boolean;
   loadType: string;
   switchDelay: number;
+  ratedCurrentA: number | null;
   lastSwappedAt: string | null;
 }
 

@@ -5,7 +5,7 @@
 // swaps needed right now, and the plan as a daily schedule.
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle, Lightbulb, RefreshCw, Shuffle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarClock, CheckCircle, Lightbulb, RefreshCw } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiJson, errorMessage, query, seg } from "../lib/api";
 import { useSession, useTimeoutCleanup } from "../lib/hooks";
@@ -97,22 +97,6 @@ export default function SwapSuggestions() {
     later(() => setNotice(n => (n === text ? "" : n)), 6000);
   };
 
-  const applyNow = async (d: Suggestions["now"]["devices"][number]) => {
-    if (!d.swapperId) return;
-    if (!window.confirm(`${d.name || d.deviceId}: move ${d.currentPhase} → ${d.suggestedPhase}?\n\nThe load is briefly disconnected during the switch.`)) return;
-    setBusy(d.deviceId);
-    setError("");
-    try {
-      await apiJson(`/api/iot/phase-swappers/${seg(d.swapperId)}/swap`, { method: "PUT", body: { phase: d.suggestedPhase, source: "suggestion" } });
-      flash(`Swap queued for ${d.name || d.deviceId}`);
-      setReloadKey(k => k + 1);
-    } catch (err) {
-      setError(errorMessage(err, "Swap failed"));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const saveSchedule = async (dev: Suggestions["devices"][number]) => {
     if (!dev.swapperId) return;
     const summary = dev.rules.map(r => `${r.time} → ${r.phase}`).join(", ");
@@ -158,13 +142,14 @@ export default function SwapSuggestions() {
           <div className="bg-surface border border-primary/30 rounded-xl shadow-sm p-4 md:p-5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
               <Lightbulb size={16} className="text-primary" aria-hidden="true" />
-              <h3 className="text-sm font-bold text-slate-900">Right now ({data.now.start}–{data.now.end} IST)</h3>
+              <h3 className="text-sm font-bold text-slate-900">Plan for this half-hour ({data.now.start}–{data.now.end} IST)</h3>
               {data.now.nextChange && (
                 <span className="text-[11px] text-slate-500 ml-auto">
                   Next planned change at {data.now.nextChange.at}: {data.now.nextChange.changes.map(c => `${nameOf(c.id)} ${c.from}→${c.to}`).join(", ")}
                 </span>
               )}
             </div>
+            <p className="text-[11px] text-slate-500">From the daily pattern. Switching decisions come from the <strong>Live optimizer</strong> tab, which checks live telemetry, the 5 and 10-minute forecast and the safety limits.</p>
             {data.now.devices.length === 0 ? (
               <p className="text-xs text-slate-400">No DPS on this transformer can be moved.</p>
             ) : (
@@ -186,15 +171,7 @@ export default function SwapSuggestions() {
                     <span className="ml-auto flex items-center gap-2">
                       {d.scheduled && <span className="text-[11px] text-slate-400 inline-flex items-center gap-1"><CalendarClock size={12} /> on a schedule</span>}
                       {d.fault && <span className="text-[11px] text-red-600">fault</span>}
-                      {d.needsSwap && (
-                        <button
-                          disabled={busy === d.deviceId || d.fault || !d.swapperId}
-                          onClick={() => applyNow(d)}
-                          className="inline-flex items-center gap-1.5 font-bold bg-amber-500 text-white px-2.5 py-1.5 rounded-lg hover:bg-amber-600 cursor-pointer disabled:opacity-50"
-                        >
-                          <Shuffle size={12} /> Swap now
-                        </button>
-                      )}
+
                     </span>
                   </li>
                 ))}

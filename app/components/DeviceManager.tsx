@@ -49,7 +49,7 @@ interface UpdateLogEntry {
   finishedAt: string | null;
 }
 
-interface DpsExtra { homePhase: MainPhase | null; loadType: string; swapperId: string | null; currentPhase: string }
+interface DpsExtra { homePhase: MainPhase | null; loadType: string; swapperId: string | null; currentPhase: string; ratedCurrentA: number | null }
 
 interface FormState {
   mode: "create" | "edit";
@@ -63,11 +63,12 @@ interface FormState {
   phase: string;
   homePhase: MainPhase;
   loadType: string;
+  ratedCurrentA: string;
 }
 
 const EMPTY_FORM: FormState = {
   mode: "create", deviceId: "", deviceType: "DTMS", name: "", location: "", ratedKva: "", lineVoltage: "433",
-  dtmsId: "", phase: "R", homePhase: "R", loadType: "Residential",
+  dtmsId: "", phase: "R", homePhase: "R", loadType: "Residential", ratedCurrentA: "",
 };
 
 const inputClass = "w-full text-xs border border-border rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-primary/20 bg-surface";
@@ -193,7 +194,7 @@ export default function DeviceManager() {
       setDevices(d.devices || []);
       const map = new Map<string, DpsExtra>();
       for (const p of [...t.dtms.flatMap(x => x.dps), ...t.unmapped]) {
-        map.set(p.deviceId, { homePhase: p.homePhase, loadType: p.loadType, swapperId: p.swapperId, currentPhase: p.currentPhase });
+        map.set(p.deviceId, { homePhase: p.homePhase, loadType: p.loadType, swapperId: p.swapperId, currentPhase: p.currentPhase, ratedCurrentA: p.ratedCurrentA ?? null });
       }
       setExtras(map);
       setError(e => (e.startsWith("Failed to load") ? "" : e));
@@ -233,6 +234,7 @@ export default function DeviceManager() {
       phase: "R",
       homePhase: x?.homePhase || (["R", "Y", "B"].includes(d.currentPhase || "") ? d.currentPhase as MainPhase : "R"),
       loadType: x?.loadType || "Residential",
+      ratedCurrentA: x?.ratedCurrentA ? String(x.ratedCurrentA) : "",
     });
   };
 
@@ -251,7 +253,7 @@ export default function DeviceManager() {
             name: form.name.trim(),
             location: form.location.trim(),
             ...(isDps
-              ? { dtmsId: form.dtmsId || null, phase: form.phase, homePhase: form.homePhase, loadType: form.loadType }
+              ? { dtmsId: form.dtmsId || null, phase: form.phase, homePhase: form.homePhase, loadType: form.loadType, ratedCurrentA: form.ratedCurrentA ? Number(form.ratedCurrentA) : null }
               : { ratedKva: form.ratedKva ? Number(form.ratedKva) : null }),
           },
         });
@@ -264,7 +266,7 @@ export default function DeviceManager() {
             location: form.location.trim(),
             deviceType: form.deviceType,
             ...(isDps
-              ? { dtmsId: form.dtmsId || null, homePhase: form.homePhase, loadType: form.loadType }
+              ? { dtmsId: form.dtmsId || null, homePhase: form.homePhase, loadType: form.loadType, ratedCurrentA: form.ratedCurrentA ? Number(form.ratedCurrentA) : null }
               : { ratedKva: form.ratedKva ? Number(form.ratedKva) : null, lineVoltage: Number(form.lineVoltage) || 433 }),
           },
         });
@@ -285,7 +287,7 @@ export default function DeviceManager() {
   }
 
   const set = (patch: Partial<FormState>) => setForm(f => (f ? { ...f, ...patch } : f));
-  const formValid = !!form && !!form.deviceId.trim() && (!form.ratedKva || Number(form.ratedKva) >= 1);
+  const formValid = !!form && !!form.deviceId.trim() && (!form.ratedKva || Number(form.ratedKva) >= 1) && (!form.ratedCurrentA || Number(form.ratedCurrentA) >= 1);
 
   return (
     <div className="space-y-6">
@@ -380,6 +382,11 @@ export default function DeviceManager() {
                 <div>
                   <label htmlFor="dev-load" className="text-xs font-medium text-slate-600 block mb-1">Load type</label>
                   <input id="dev-load" value={form.loadType} onChange={e => set({ loadType: e.target.value })} className={inputClass} />
+                </div>
+                <div>
+                  <label htmlFor="dev-rated" className="text-xs font-medium text-slate-600 block mb-1">Rated current (A)</label>
+                  <input id="dev-rated" type="number" min={1} max={1000} value={form.ratedCurrentA} onChange={e => set({ ratedCurrentA: e.target.value })} placeholder="e.g. 32" className={inputClass} />
+                  <p className="text-[10px] text-slate-400 mt-1">Contactor rating; the optimizer never moves a larger load</p>
                 </div>
               </>
             )}
@@ -499,6 +506,7 @@ export default function DeviceManager() {
                                     <Detail label="Current phase" value={<PhaseBadge phase={(x?.currentPhase || "NONE") as "R"} size="sm" />} />
                                     <Detail label="Home phase" value={x?.homePhase || "—"} />
                                     <Detail label="Load type" value={x?.loadType || "—"} />
+                                    <Detail label="Rated current" value={x?.ratedCurrentA ? `${x.ratedCurrentA} A` : "not set"} />
                                     <Detail label="DTMS" value={d.dtmsId ? nameOf(d.dtmsId) : "not mapped"} />
                                   </>
                                 ) : (

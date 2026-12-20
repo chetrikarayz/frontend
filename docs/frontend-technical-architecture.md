@@ -182,8 +182,11 @@ with the DPS units mapped to it:
   report and CSV, plus the before/after trial report.
 - **Phase Swappers**: control of the DTMS and each DPS: phase, switch delay, clear fault,
   restart, time sync, energy reset, clear logs and OTA to a chosen version, with command history.
-- **Automation**: swap suggestions from history (apply now or save as a schedule), live
-  balance, and schedules. The header bell shows the swaps due now and open grid alerts.
+- **Automation**: the live optimizer ([OptimizerPanel](../app/components/OptimizerPanel.tsx):
+  flow status, RECOMMEND/HOLD with reasons, before/after chart, now/+5/+10 forecast, inputs,
+  all evaluated assignments, decision history, engine settings, what-if simulator); the daily
+  plan from history (save as a schedule); and schedules. The header bell shows the optimizer's
+  current recommendations and open grid alerts.
 - **Devices**: status and details, create/edit DTMS and DPS, DPS-to-DTMS mapping and home
   phase, firmware update log. **Firmware** only stores binaries; nothing updates automatically.
 
